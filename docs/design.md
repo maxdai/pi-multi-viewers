@@ -768,7 +768,10 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
         participants 过滤 ⇒ human 不触发唤醒、不阻断终局；配额无补偿（不再有旧
         `human_msg_count` 配额增量）；**信息层不变**——human 消息仍在 bare/meta/prompt
         清单与 transcript 里，agent 被别的参与者 message 唤醒时照样读得到；
-        `--say`/human_sayer 通道代码保留。
+        `--say`/human_sayer 通道代码保留。**入口暂隐藏（2026-12-17 用户定）**：
+        `/multi-viewers-say` 斜杠命令不注册（handler 抽成导出函数 sayHandler 供
+        harness 直调；`SAY_ENTRY_VISIBLE=false`，改 true 即恢复入口；启动通知/面板
+        不再提示插话）；`mv.sh --say` 功能仍在（调试用）。
         *语义后果（已知取舍）*：静默期（全员 freezing/终局后）插话不唤醒任何人；
         终局后的插话只留在 transcript 由人自己读。
 

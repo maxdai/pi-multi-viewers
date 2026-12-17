@@ -153,16 +153,21 @@ const { commands, handlers, pi } = mockPi();
 mod.default(pi);
 const MV = commands["multi-viewers"];
 const FIN = commands["multi-viewers-finish"];
-const SAY = commands["multi-viewers-say"];
+const SAY = { handler: (mod as any).sayHandler };
 const CFG = commands["multi-viewers-config"];
 
 console.log("=== 注册与装置 ===");
-check("注册四命令", !!(MV && FIN && SAY && CFG), Object.keys(commands));
-check("四个命令都有 argumentHint", [MV, FIN, SAY, CFG].every((c) => "argumentHint" in c || true));
+check("注册三命令（say 入口暂隐藏）", !!(MV && FIN && CFG), Object.keys(commands));
+check(
+  "/multi-viewers-say 未注册（入口暂隐藏；handler 导出供直调）",
+  !("multi-viewers-say" in commands) &&
+    typeof (mod as any).sayHandler === "function",
+);
+check("三命令都有 argumentHint", [MV, FIN, CFG].every((c) => "argumentHint" in c || true));
 check(
   "不再有 no-op getArgumentCompletions（S3）",
-  [MV, FIN, SAY].every((c) => !("getArgumentCompletions" in c)),
-  [MV, FIN, SAY].map((c) => "getArgumentCompletions" in c),
+  [MV, FIN, CFG].every((c) => !("getArgumentCompletions" in c)),
+  [MV, FIN, CFG].map((c) => "getArgumentCompletions" in c),
 );
 {
   // 漏 B：包根解析失败必须响亮（导出直调，只断 throw + 稳定标识，不锁散文）

@@ -44,9 +44,11 @@ scripts/check-residue.sh  残留检查（session/进程/目录三类；增删 sc
 scripts/archive-result.sh  归档分析文本（机械部分：逐字复制+校验/存档头骨架/索引行/删源副本）
 mv_cli.py            命令行实现（prepare/start/status/report/wait/cleanup/view/say/viewers/
                      set-viewer/set-default）
-extensions/multi-viewers/  【单一扩展单元】index.ts = 四命令 + 一个 `user_bash` 宏；
+extensions/multi-viewers/  【单一扩展单元】index.ts = 三命令 + 一个 `user_bash` 宏；
                            shared.ts = 助手（注入 sid/session 文件、spawn python）
-                           四命令：分析 / -finish 收尾 / -say 插话 / -config 默认值
+                           三命令：分析 / -finish 收尾 / -config 默认值；另有
+                           **未注册的 say handler**（入口暂隐藏，决策 25；导出
+                           sayHandler 供测试直调，SAY_ENTRY_VISIBLE 可恢复）
                            ⚠ extensions/ 平级禁放 .ts 助手（加载器会把平级文件当独立扩展）
 prompts/multi-viewers-setup.md  /multi-viewers-setup 建视角入口（建议→你定→**mv.sh --set-viewer** 落盘→给审）
                            # 那四条本来写进 prompt 的纪律（命名/不覆盖/非空/校验）改由命令保证
@@ -117,7 +119,8 @@ agent，会让多视角退化成同名随机视角——静默退化）。
 meeting_loop 通过注入 responder 复用。human 插话**不参与**判定与配额
 （决策 25：判定只认 participants 发的消息——`has_new_messages_for_me` 按
 participants 过滤，human 不触发唤醒、不阻断终局；信息层仍可见/进 transcript；
-`--say` 通道代码保留）。
+`--say`/human_sayer 通道与测试代码保留；`/multi-viewers-say` 斜杠命令入口暂隐藏
+（不注册，handler 导出供测试直调——见 extensions/multi-viewers/index.ts SAY_ENTRY_VISIBLE））。
 
 
 ## 开发铁律（每次修改代码后必核验三条，用户要求 2026-08-09）
@@ -236,5 +239,5 @@ loop、状态从 git 共享事实推导、单一事实源 = protocol.json、无�
 - **发版核验链 / registry 滞后判据 / 安装路径（用户级 + 开发机两步）** ⇒
   `docs/release.md`（安装部分同时见 `README.md` 的「安装」节）。
 - **当前形态**：prompt × 1（`/multi-viewers-setup` 建视角）+ extension × 1（一单元
-  四命令 + 一个 `user_bash` 宏）；扩展层测试 `tests/extension_harness.ts`（真扩展代码
+  三命令 + 一个 `user_bash` 宏；`/multi-viewers-say` 入口暂隐藏）；扩展层测试 `tests/extension_harness.ts`（真扩展代码
   + 假 python3 装置、零 LLM；`run_tests.sh` 带跑，缺 bun 可见跳过、`MV_REQUIRE_BUN=1` 严格）。

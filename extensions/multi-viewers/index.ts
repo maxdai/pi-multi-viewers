@@ -3,7 +3,8 @@
  *
  *   /multi-viewers "<主题>"        prepare → **暂停点弹窗** → start → 预填观看命令
  *   /multi-viewers-finish          status → 确认 → cleanup（导出 transcript + 报告）
- *   /multi-viewers-say "<文本>"    插话（human 消息；不触发唤醒/不阻断终局，可读）
+ *   /multi-viewers-say             **入口暂时隐藏**（决策 25 human 暂不参与判定；
+ *                                   handler 保留为导出函数 sayHandler 供测试直调）
  *
  * 为什么不是 prompt：prompt 靠 LLM 逐步执行（跑命令、转述路径、判断失败），
  * 每一步都可能漏（实测：观看命令漏过 2 次、失败判据曾靠读中文报错文本）。
@@ -47,6 +48,43 @@ import {
  *  为什么不用真脚本：真脚本要进 PATH 或写长路径 ⇒ 又回到"复制长命令"的问题。
  */
 const FOLLOW_TOKEN = "pmv-follow";
+
+/** 【入口开关】/multi-viewers-say 暂时隐藏（2026-12-17 用户定）：
+ * 决策 25 下 human 插话暂不参与判定（不触发唤醒、不阻断终局），斜杠命令入口
+ * 暂不注册；**功能代码与测试保留**——handler 抽成导出函数供 harness 直调。
+ * 恢复入口：把此常量改 true（或直接恢复 registerCommand 调用）。 */
+const SAY_ENTRY_VISIBLE = false;
+
+/** /multi-viewers-say 的 handler（导出供测试直调真实代码；入口隐藏不影响测试）。 */
+export async function sayHandler(args: string, ctx: any): Promise<void> {
+  const text = args.trim();
+  if (!text) {
+    ctx.ui.notify(
+      "插话内容为空——用法: /multi-viewers-say <文本>",
+      "warning",
+    );
+    return;
+  }
+  const sid = ctx.sessionManager.getSessionId();
+  const dir = await findCurrentDir(ctx.cwd, sid);
+  if (!dir) {
+    ctx.ui.notify(
+      "本 session 没有正在进行的多视角分析（cwd 下无 " +
+        `mv-${sid}-* 分析环境）。先用 /multi-viewers 启动，` +
+        "或改用 `" + MV_SH + " --say <目录> \"<文本>\"` 显式指定。",
+      "error",
+    );
+    return;
+  }
+  const { ok, output } = await runSayer(dir, text);
+  if (ok && output) {
+    ctx.ui.notify(output, "success");
+  } else if (ok) {
+    ctx.ui.notify("插话已发送", "success");
+  } else {
+    ctx.ui.notify(`插话失败: ${output || "未知错误"}`, "error");
+  }
+}
 
 export default function register(pi: any) {
   // ---------------------------------------------------------------- 分析入口
@@ -129,13 +167,13 @@ export default function register(pi: any) {
         `多视角分析进行中：${dir}`,
         `观看：输入 !!${FOLLOW_TOKEN}（自动定位本会话的分析目录，不进 LLM）`,
         `也可复制：${watch}`,
-        `插话 /multi-viewers-say <文本>　收尾 /multi-viewers-finish`,
+        `收尾 /multi-viewers-finish`,
       ]);
       ctx.ui.notify(
         `分析已启动：${dir}\n` +
           `观看：输入 !!${FOLLOW_TOKEN}（本会话自动定位当前分析目录）\n` +
           `也可复制执行（TUI 下已预填进输入框）：${watch}\n` +
-          "插话：/multi-viewers-say <文本>　收尾：/multi-viewers-finish",
+          "收尾 /multi-viewers-finish",
         "success",
       );
     },
@@ -213,40 +251,16 @@ export default function register(pi: any) {
     });
 
 
-  // ---------------------------------------------------------------- 插话
-  pi.registerCommand("multi-viewers-say", {
-    description: "向正在进行的多视角分析插话（human 消息；不触发唤醒，agent 可读）",
-    argumentHint: "<插话内容>",
-    handler: async (args: string, ctx: any) => {
-      const text = args.trim();
-      if (!text) {
-        ctx.ui.notify(
-          "插话内容为空——用法: /multi-viewers-say <文本>",
-          "warning",
-        );
-        return;
-      }
-      const sid = ctx.sessionManager.getSessionId();
-      const dir = await findCurrentDir(ctx.cwd, sid);
-      if (!dir) {
-        ctx.ui.notify(
-          "本 session 没有正在进行的多视角分析（cwd 下无 " +
-            `mv-${sid}-* 分析环境）。先用 /multi-viewers 启动，` +
-            "或改用 `" + MV_SH + " --say <目录> \"<文本>\"` 显式指定。",
-          "error",
-        );
-        return;
-      }
-      const { ok, output } = await runSayer(dir, text);
-      if (ok && output) {
-        ctx.ui.notify(output, "success");
-      } else if (ok) {
-        ctx.ui.notify("插话已发送", "success");
-      } else {
-        ctx.ui.notify(`插话失败: ${output || "未知错误"}`, "error");
-      }
-    },
-  });
+  // ---------------------------------------------------------------- 插话（入口暂隐藏）
+  // 见文件头 SAY_ENTRY_VISIBLE：handler 本体已抽成导出函数 sayHandler；
+  // 入口当前不注册，功能代码与测试保留。
+  if (SAY_ENTRY_VISIBLE) {
+    pi.registerCommand("multi-viewers-say", {
+      description: "向正在进行的多视角分析插话（human 消息；不触发唤醒，agent 可读）",
+      argumentHint: "<插话内容>",
+      handler: sayHandler,
+    });
+  }
 
   // ------------------------------------------------------ 启动参数默认值
   // 零 LLM：直接调 `mv.sh --set-default`（写法与校验都在 python 侧单点实现）。

@@ -91,21 +91,23 @@ ls ~/.pi/agent/npm/node_modules/pi-multi-viewers/scripts/mv.sh
 
 ## 用法
 
-**接口总表**（pi 内 1 个 prompt + 4 个命令；终端侧另有等价 CLI）：
+**接口总表**（pi 内 1 个 prompt + 3 个命令；终端侧另有等价 CLI）：
 
 | 入口 | 形态 | 作用 |
 |---|---|---|
 | `/multi-viewers-setup` | prompt | 建视角（建议 → 你定 → `--set-viewer` 落盘 → 给你审） |
 | `/multi-viewers "<主题>"` | extension | 分析：prepare → **暂停点弹窗** → start → 交付观看命令 |
 | `/multi-viewers-finish` | extension | 收尾：status → 确认 → cleanup（导出 transcript + 报告落盘） |
-| `/multi-viewers-say "<文本>"` | extension | 插话（human 消息；**不触发唤醒、不阻断终局**——出现在视角可读清单里时可见；决策 25 暂不参与判定） |
 | `/multi-viewers-config [<键> <值>]` | extension | 查看/修改**启动参数默认值**（零 LLM） |
 | `scripts/mv.sh <子命令>` | CLI | 终端侧等价入口（`--prepare` / `--start` / `--status` / `--view` / `--say` / `--report` / `--wait` / `--cleanup` / `--viewers` / `--set-viewer` / `--set-default`）——pi 内命令内部也走它 |
 
 按使用顺序：先 `/multi-viewers-setup` 建视角（一次就够），之后 `/multi-viewers "<主题>"` 跑分析，
-分析进行中用 `/multi-viewers-say` 插话，结束后 `/multi-viewers-finish` 收尾。
-**除 `setup` 外其余四个命令都是 extension**（含 `/multi-viewers-config`；流程完全由代码执行、零 LLM：跑命令、门禁弹窗、观看命令交付、状态判据
+结束后 `/multi-viewers-finish` 收尾。
+**除 `setup` 外其余三个命令都是 extension**（含 `/multi-viewers-config`；流程完全由代码执行、零 LLM：跑命令、门禁弹窗、观看命令交付、状态判据
 都走退出码/机器标记行，不靠 LLM 转述）；**`setup` 是 prompt**——写视角是内容工作，本就需要 LLM 参与。
+
+> `/multi-viewers-say`（human 插话）**入口暂时隐藏**（不注册斜杠命令）：决策 25 下
+> human 插话暂不参与判定（不触发唤醒、不阻断终局，只进 transcript）；功能代码与测试保留。
 
 **目录可以省略**：`--view`/`--say`/`--status`/`--report`/`--wait`/`--cleanup`
 不带目录时自动定位"本 session 当前分析"（只匹配 `mv-<sessionId>-*` 最新；**未匹配
@@ -140,7 +142,7 @@ scripts/mv.sh --view                          # 一次性增量查看（主 pi �
 #         结束时自动附【分析报告】（字段集以 docs/design.md「观测面契约」为准）
 
 # 插话 / 状态 / 收尾（目录可省略——自动定位本 session 当前分析）
-scripts/mv.sh --say "<文本>"                   # 插话（命令行形态；pi 内用 /multi-viewers-say）
+scripts/mv.sh --say "<文本>"                   # human 插话（入口暂隐藏/调试用；斜杠命令不注册）
 scripts/mv.sh --status                        # 状态 + 路径（取值与含义以该命令输出为准）
 scripts/mv.sh --report                        # 只读报告（流程/配额/进程/LLM/档位对照；本命令不落盘——cleanup 会留存一份）
 scripts/mv.sh --cleanup                       # 清理：导出 transcript 与报告到 <dir>-*.md/.txt，再删目录
