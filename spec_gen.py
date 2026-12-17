@@ -21,7 +21,7 @@ TPL_DIR = os.path.join(HERE, "templates")
 MAX_AGENT_NAME_LEN = 32
 
 import meeting_fs
-from meeting_fs import run_git, DEFAULT_STALL_TIMEOUT, DEFAULT_THINKING
+from meeting_fs import DEFAULT_STALL_TIMEOUT, DEFAULT_THINKING
 
 
 def _join_model_ref(provider, model_id):

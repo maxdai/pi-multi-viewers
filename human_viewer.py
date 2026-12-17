@@ -23,7 +23,6 @@ human 通道的展示进程（docs/pi-helper-design.md §5.2）：纯 bare 只�
 """
 
 import argparse
-import json
 import os
 import sys
 import time
@@ -142,8 +141,8 @@ def incremental(bare, agents, since, max_meeting=None):
     - done: 分析是否结束（有终局标记 concluded）
     - progress: 进度行文本（两样观测面，见 progress_text）
 
-    **单次读取**：一次 each_agent_messages → 派生 mode 与全部三样观测面
-    （mode 判定、freezing 集合、meeting 配额），不重复读 bare。
+    **单次读取**：一次 each_agent_messages → 派生 mode 与两样观测面
+    （freezing 集合、meeting 配额），不重复读 bare。
     """
     msgs = each_agent_messages(bare, agents)
     lasts = {a: (msgs[a][-1] if msgs[a] else None) for a in agents}
@@ -162,7 +161,7 @@ def incremental(bare, agents, since, max_meeting=None):
 
 
 def progress_text(bare, agents, msgs, lasts, mode, max_meeting=None):
-    """进度行：三样观测面（**状态名一律用协议术语**，不翻译）。
+    """进度行：两样观测面（**状态名一律用协议术语**，不翻译）。
 
     形态：`meeting 7/10 · 6/10 ｜ freezing 2/3（性能、简单）`
 

@@ -489,9 +489,6 @@ def cleanup_discussion(base):
     导出到 `<base>-transcript.md`（零 LLM）；失败**冒泡且不删目录**（唯一
     允许阻断删除的失败——过程在待删目录之内）。报告在本步**打印并落盘**到
     `<base>-report.txt`（观测数字应当可复查；fail-open：写不动不阻断清理）。
-    复制到父级目录（<base名>-result.md），避免清理丢产物（用户建议）。
-    报告在本步**打印并落盘**到 `<base>-report.txt`（原先只在终端出现一次，
-    目录删掉后无法复查——复盘时长口径时踩到）：观测数字应当可复查。
     Pi 的 session 文件存放在 <base>/pi-sessions，随目录一起删除，无需
     额外清理全局 DB。
     不负责终止 loop 进程（职责边界，用户 2026-08-31 定）——loop 每轮
@@ -501,7 +498,7 @@ def cleanup_discussion(base):
     失败都不阻断清理（fail-open，捕 `Exception` 而非只捕 `OSError`——两段
     对称，不依赖"这些代码只可能抛 OSError"的脆弱推理）；唯一例外是
     `_export_transcript` 真失败（I/O）→ 冒泡且**不删目录**。
-    清理成功返回 0（显示层失败不算失败）。
+    清理成功返回 None（不抛异常即成功；显示层失败不算失败）。
     """
     if not os.path.isdir(base):
         _print_best_effort(f"[cleanup] 目录不存在: {base}")
@@ -520,9 +517,9 @@ def cleanup_discussion(base):
         except Exception as e:                   # noqa: BLE001（兜底不吞：打印）
             _print_best_effort(f"[cleanup] 报告生成失败（不影响清理）: {e!r}")
         if lines is not None:
-            # 落盘一份（与 <base>-result.md 同级）：报告本来只在终端出现一次，
-            # 目录删掉后 --report 也不可用 → 观测数字不可复查（复盘时长口径时
-            # 踩过）。与 result.md 同样的 fail-open：写不动不阻断清理。
+            # 落盘一份（与 <base>-transcript.md 同级）：报告本来只在终端出现
+            # 一次，目录删掉后 --report 也不可用 → 观测数字不可复查（复盘时长
+            # 口径时踩过）。与 transcript 不同：fail-open（写不动不阻断清理）。
             rp = meeting_fs.report_path(base)
             try:
                 with open(rp, "w", encoding="utf-8") as f:

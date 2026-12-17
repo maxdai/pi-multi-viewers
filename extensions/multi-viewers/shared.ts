@@ -8,7 +8,7 @@
  * 与 CLI 的契约 = **机器可读标记行**（不解析人类文案——文案会变，标记不变）：
  *   --prepare → `[prepare] spec=<绝对路径>`
  *   --start   → `[start] dir=<分析目录>` / `[start] watch=<!!观看命令>`
- *   --status  → `[status] <状态>`（done 时另有 `[result] <路径>`）
+ *   --status  → `[status] <状态>` + `[dir] <绝对路径>`（决策 25 去掉了 `[result]`）
  * 判据一律用**退出码**（e2e16 F2：stderr 中文文案一改就静默失配）。
  */
 

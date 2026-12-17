@@ -1100,6 +1100,47 @@ class TestFindCurrentDir(unittest.TestCase):
             self.assertEqual(rc4, 1)
 
 
+class TestAgentSessionFile(unittest.TestCase):
+    """observability._agent_session_file：按 sid 找该 agent 的 session 文件。"""
+
+    def _mk(self, tmp, files):
+        base = os.path.join(tmp, "mv-x")
+        sdir = os.path.join(base, "pi-sessions")
+        os.makedirs(sdir, exist_ok=True)
+        for name, mtime in files:
+            p = os.path.join(sdir, name)
+            with open(p, "w") as f:
+                f.write("{}\n")
+            if mtime is not None:
+                os.utime(p, (mtime, mtime))
+        with open(os.path.join(base, "status-a.json"), "w") as f:
+            json.dump({"sessionID": "sid-a"}, f)
+        return base
+
+    def test_finds_file_by_sid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._mk(tmp, [("2026-01-01T00-00-00_sid-a.jsonl", 1000)])
+            got = observability._agent_session_file(base, "a")
+            self.assertEqual(os.path.basename(got),
+                             "2026-01-01T00-00-00_sid-a.jsonl")
+
+    def test_missing_sid_returns_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = os.path.join(tmp, "mv-y")
+            os.makedirs(os.path.join(base, "pi-sessions"))
+            with open(os.path.join(base, "status-a.json"), "w") as f:
+                json.dump({"sessionID": "sid-a"}, f)
+            self.assertEqual(observability._agent_session_file(base, "a"), "")
+
+    def test_newest_mtime_wins_not_lexicographic(self):
+        """多份同 sid（异常/复制）→ 取 mtime 最新（时序），不按路径字典序。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._mk(tmp, [("a_sid-a.jsonl", 2000),
+                                  ("z_sid-a.jsonl", 1000)])
+            got = observability._agent_session_file(base, "a")
+            self.assertEqual(os.path.basename(got), "a_sid-a.jsonl")
+
+
 class TestCliHelpRenders(unittest.TestCase):
     """两个入口的 `--help` 必须能渲染（真 subprocess 跑生产调用链）。
 

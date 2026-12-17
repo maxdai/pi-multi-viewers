@@ -25,7 +25,7 @@ import time
 
 from meeting_fs import (run_git, write_message, list_my_messages,
                         next_msg_id)
-from meeting_engine import (human_msg_count, each_agent_last, agent_loop)
+from meeting_engine import (each_agent_last, agent_loop)
 from meeting_core import aggregate_mode as _core_agg
 
 
@@ -44,37 +44,6 @@ def human_msg(n, body="插话", mode="meeting", summary=None):
     if summary:
         fm["summary"] = summary
     return f"human/{n:04d}.md", fm, body
-
-
-class TestHumanMsgCount(unittest.TestCase):
-    def test_empty(self):
-        base, bare, _ = setup_env("human-count-empty", ["a", "b"])
-        self.addCleanup(shutil.rmtree, base)
-        self.assertEqual(human_msg_count(bare), 0)
-
-    def test_two_human_messages(self):
-        base, bare, wd = setup_env("human-count-2", ["a", "b"])
-        self.addCleanup(shutil.rmtree, base)
-        write_msg(wd["human"], *human_msg(1, "插话一"))
-        write_msg(wd["human"], *human_msg(2, "插话二"))
-        self.assertEqual(human_msg_count(bare), 2)
-
-    def test_participant_messages_not_counted(self):
-        base, bare, wd = setup_env("human-count-agent", ["a", "b"])
-        self.addCleanup(shutil.rmtree, base)
-        write_msg(wd["a"], "a/0001.md",
-                   {"from": "a", "type": "message", "mode": "meeting",
-                    "seen_at": "", "to": "all"}, "a 发言")
-        self.assertEqual(human_msg_count(bare), 0)
-
-    def test_non_message_files_not_counted(self):
-        """human/ 下非 4 位数字 md（README 等）不计入。"""
-        base, bare, wd = setup_env("human-count-junk", ["a", "b"])
-        self.addCleanup(shutil.rmtree, base)
-        write_msg(wd["human"], "human/README.md",
-                  {"from": "human", "type": "message"}, "说明文件")
-        write_msg(wd["human"], *human_msg(1, "真插话"))
-        self.assertEqual(human_msg_count(bare), 1)
 
 
 class TestReservedName(unittest.TestCase):

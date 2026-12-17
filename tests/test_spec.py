@@ -142,6 +142,19 @@ class TestSpecInjection(unittest.TestCase):
         md = gen_agents_md(args, "a", ["a", "b"], spec_background=None)
         self.assertIn("CLI 背景", md)
 
+    def test_topic_and_question_path_placeholders(self):
+        """决策 26：主题与 question.md 绝对路径写进协议（新会话没有历史可提）。"""
+        md = gen_agents_md(Args(topic="审阅 X"), "a", ["a", "b"],
+                           topic="审阅 X",
+                           question_path="/tmp/d/work-a/question.md")
+        self.assertIn("分析主题：审阅 X", md)
+        self.assertIn("/tmp/d/work-a/question.md", md)
+        self.assertNotIn("{TOPIC}", md)
+        self.assertNotIn("{QUESTION_PATH}", md)
+        md2 = gen_agents_md(Args(), "a", ["a", "b"])
+        self.assertNotIn("{TOPIC}", md2)
+        self.assertNotIn("{QUESTION_PATH}", md2)
+
     def test_agent_def_extra(self):
         d = gen_agent_def("a", ["a", "b"], extra="a 的专属分工")
         self.assertIn("a 的专属分工", d)

@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from meeting_core import (
     last_message_type,
-    is_all_last, is_all_last_in, all_last_types,
+    all_last_types,
     is_concluded, aggregate_mode, all_frozen, is_discussion_done,
     read_point_seen_at,
     validate_and_fix, MEETING_TYPES, LLM_TYPES,
@@ -41,42 +41,33 @@ class TestFreeze(unittest.TestCase):
         self.assertEqual(last_message_type([msg("message")]), "message")
         self.assertEqual(last_message_type([msg("message"), msg("freezing")]), "freezing")
 
-    def test_is_all_last_freezing_true(self):
+    def test_all_frozen_true(self):
         by_agent = {
             "a": [msg("message"), msg("freezing")],
             "b": [msg("message"), msg("freezing")],
             "c": [msg("message"), msg("freezing")],
         }
-        self.assertTrue(is_all_last_in(by_agent, {"freezing"}))
+        self.assertTrue(all_frozen(all_last_types(by_agent)))
 
-    def test_is_all_last_freezing_false_any_message(self):
+    def test_all_frozen_false_any_message(self):
         by_agent = {
             "a": [msg("freezing")],
             "b": [msg("freezing")],
             "c": [msg("message")],
         }
-        self.assertFalse(is_all_last_in(by_agent, {"freezing"}))
+        self.assertFalse(all_frozen(all_last_types(by_agent)))
 
-    def test_is_all_last_freezing_false_silent(self):
+    def test_all_frozen_false_silent(self):
         # c 从未发言 → 判定不成立（不能视为冻结）
         by_agent = {"a": [msg("freezing")], "b": [msg("freezing")], "c": []}
-        self.assertFalse(is_all_last_in(by_agent, {"freezing"}))
-
-    def test_is_all_last_in_loose(self):
-        by_agent = {"a": [msg("concluded")], "b": [msg("concluded")]}
-        self.assertTrue(is_all_last_in(by_agent, {"concluded"}))
+        self.assertFalse(all_frozen(all_last_types(by_agent)))
 
     def test_monotonicity(self):
         # 冻结后别人发言 → 全员冻结不再成立（可恢复 = 有 message 就再被唤醒）
         by_agent = {"a": [msg("freezing")], "b": [msg("freezing")]}
-        self.assertTrue(is_all_last_in(by_agent, {T_FREEZING}))
+        self.assertTrue(all_frozen(all_last_types(by_agent)))
         by_agent["b"].append(msg("message"))
-        self.assertFalse(is_all_last_in(by_agent, {T_FREEZING}))
-
-    def test_is_all_last_predicate_custom(self):
-        by_agent = {"a": [msg("message")], "b": [msg("freezing")]}
-        self.assertTrue(is_all_last(by_agent, lambda t: t in ("message", "freezing")))
-        self.assertFalse(is_all_last(by_agent, lambda t: t == "message"))
+        self.assertFalse(all_frozen(all_last_types(by_agent)))
 
     def test_all_last_types(self):
         by_agent = {"a": [msg("message")], "b": [msg("freezing")], "c": []}

@@ -137,6 +137,18 @@ class TestGenAgensMd(unittest.TestCase):
         self.assertNotIn("主 pi 工作目录", md2)
         self.assertNotIn("（未提供）", md2)
 
+    def test_agent_def_topic_and_question_path(self):
+        """决策 26：视角定义模板也带主题与 question.md 绝对路径（无历史可提）。"""
+        d = gen_agent_def("a", ["a", "b"], topic="审阅 X",
+                          question_path="/tmp/d/work-a/question.md")
+        self.assertIn("审阅 X", d)
+        self.assertIn("/tmp/d/work-a/question.md", d)
+        self.assertNotIn("{TOPIC}", d)
+        self.assertNotIn("{QUESTION_PATH}", d)
+        d2 = gen_agent_def("a", ["a", "b"])
+        self.assertNotIn("{TOPIC}", d2)
+        self.assertNotIn("{QUESTION_PATH}", d2)
+
     def test_no_prepare_section(self):
         """prepare 机制已移除（fork 模式上下文自带）：模板与产物均无引用节。"""
         md = gen_agents_md(Args(), "a", ["a", "b"], main_pi_cwd="/x")

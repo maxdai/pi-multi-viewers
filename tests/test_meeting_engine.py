@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from meeting_core import meeting_speak_count as core_meeting_speak_count
 from meeting_engine import (
     participants, each_agent_messages,
-    each_agent_last, human_msg_count, _produced, write_concluded,
+    each_agent_last, _produced, write_concluded,
     write_protocol_signal, respond_with_fallback, commit_new_files,
     _is_committed, _uncommitted_slots, _stall_elapsed,
     setup_commit,
@@ -174,26 +174,6 @@ class TestQuota(unittest.TestCase):
             msgs = each_agent_messages(bare, ["a", "b"])
             # 只数 type==message（决策 25：配额口径不再看 mode 字段）
             self.assertEqual(core_meeting_speak_count(msgs, "a"), 2)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_human_msg_count(self):
-        """human 消息计数（--report 用的观测面；决策 25 后不参与配额）。"""
-        tmp, base, bare, works = make_env()
-        try:
-            self.assertEqual(human_msg_count(bare), 0)
-            human_dir = os.path.join(base, "work-human")
-            os.makedirs(human_dir, exist_ok=True)
-            subprocess.run(["git", "clone", bare, human_dir], check=True,
-                           capture_output=True)
-            subprocess.run(["git", "config", "user.name", "t"], cwd=human_dir,
-                           check=True)
-            subprocess.run(["git", "config", "user.email", "t@t"],
-                           cwd=human_dir, check=True)
-            write_and_commit(human_dir, "human", 1)
-            write_and_commit(human_dir, "human", 2)
-            write_and_commit(works["a"], "a", 1)
-            self.assertEqual(human_msg_count(bare), 2)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

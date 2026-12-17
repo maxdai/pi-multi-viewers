@@ -27,7 +27,7 @@ from meeting_core import (aggregate_mode as core_aggregate_mode,
                           validate_and_fix)
 from meeting_core import meeting_speak_count
 from meeting_engine import (participants, each_agent_messages,
-                            each_agent_last, human_msg_count,
+                            each_agent_last,
                             write_protocol_signal, write_concluded,
                             commit_new_files)
 
@@ -152,7 +152,6 @@ class TestFlowComposition(unittest.TestCase):
     # ---- 链 4：配额（计数，不含 human 增量）----
 
     def test_chain4_quota(self):
-        self.assertEqual(human_msg_count(self.bare), 0)
         resp = FakeResponder()
         head = git_head(self.wa)
         resp(self.wa, "a", head, [], True, False)
@@ -163,7 +162,6 @@ class TestFlowComposition(unittest.TestCase):
         wh = os.path.join(self.base, "work-human")
         path, summ = say(wh, "human 插话测试")
         self.assertEqual(path, "human/0001.md")
-        self.assertEqual(human_msg_count(self.bare), 1)
         # 决策 25：human 插话不参与配额（上限 = max_meeting）
         self.assertLess(meeting_speak_count(messages, "a"),
                         self.args.max_meeting)
@@ -198,7 +196,6 @@ class TestFlowComposition(unittest.TestCase):
         path, summ = say(wh, "human 插话第一行\n第二行")
         self.assertEqual(path, "human/0001.md")
         self.assertEqual(summ, "human 插话第一行")
-        self.assertEqual(human_msg_count(self.bare), 1)
         msgs = new_messages(self.bare, "")
         self.assertIn(("human/0001.md",), [(p,) for _, p in msgs])
         content = git_show(self.bare, "HEAD", "human/0001.md")

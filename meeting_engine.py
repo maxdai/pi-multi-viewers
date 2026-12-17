@@ -23,7 +23,6 @@ responder 接口：
     - 返回值被忽略（审核#12 死契约）：产出判定靠 _produced（消息文件数）
 """
 
-import json
 import os
 import random
 import re
@@ -34,9 +33,9 @@ from meeting_fs import (
     list_my_messages, new_messages_with_meta, next_msg_id,
     read_point, read_message, write_message, commit_message, setup_commit,
     run_git, parse_frontmatter, serialize_message,
-    git_show, is_message_file, parse_log_nameonly,
-    read_protocol, cat_batch, remove_message, write_text, file_size,
-    bare_of_base, bare_of_workdir, log,
+    is_message_file,
+    read_protocol, cat_batch, remove_message, write_text,
+    bare_of_workdir, log,
     DEFAULT_STALL_TIMEOUT, DEFAULT_MAX_MEETING,
 )
 from meeting_core import (
@@ -132,19 +131,6 @@ def each_agent_last(bare, agents):
             "next": fm.get("next"),
         }
     return result
-
-
-def human_msg_count(bare):
-    """bare 中 human 插话数（**决策 25 后暂不参与**：不再计入配额上限）。
-
-    human 消息 = human/ 目录下的消息文件（human 不在 participants）。
-    从共享事实（bare 树）推导——无状态传递、崩溃安全。
-    决策 25：human 插话暂不参与（新状态机不为它设分支；--say 代码先留着）。
-    """
-    r = run_git(bare, "ls-tree", "-r", "-z", "--name-only", "HEAD", check=False)
-    files = [f for f in r.stdout.rstrip("\0").split("\0") if f]
-    return sum(1 for f in files
-               if f.startswith("human/") and is_message_file(f))
 
 
 def _produced(workdir, agent, before):

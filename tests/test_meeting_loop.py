@@ -424,7 +424,7 @@ class TestWakePromptIdentity(unittest.TestCase):
         self.assertTrue(p.startswith("你是本次多视角分析的参与者「性能」"))
         self.assertIn("你的视角：性能视角正文", p)
         self.assertIn("不要执行任何等待、监控或其它动作", p)
-        self.assertIn("第一位发言者", p)
+        self.assertIn("第一条视角分析", p)
 
     def test_no_brief_still_anchors(self):
         from meeting_loop import build_wake_prompt
@@ -508,7 +508,7 @@ class TestBuildWakePrompt(unittest.TestCase):
     def test_msg_path_and_state(self):
         p = meeting_loop.build_wake_prompt("a", None, True, "meeting", False, msg_path="a/0001.md")
         self.assertIn("a/0001.md", p)
-        self.assertIn("第一位发言者", p)
+        self.assertIn("第一条视角分析", p)
 
 
 class TestBuildWakePrompt(unittest.TestCase):
@@ -527,7 +527,7 @@ class TestBuildWakePrompt(unittest.TestCase):
     def test_msg_path_and_state(self):
         p = meeting_loop.build_wake_prompt("a", None, True, "meeting", False, msg_path="a/0001.md")
         self.assertIn("a/0001.md", p)
-        self.assertIn("第一位发言者", p)
+        self.assertIn("第一条视角分析", p)
 
     def test_retry_declaration(self):
         p = meeting_loop.build_wake_prompt("a", None, False, "meeting", True, msg_path=None)

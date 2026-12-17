@@ -842,7 +842,24 @@ def _agent_session_file(base, agent):
             for fn in files:
                 if sid in fn and fn.endswith(".jsonl"):
                     hits.append(os.path.join(root, fn))
-    return hits[0] if hits else ""
+    if not hits:
+        return ""
+    # 精确优先（pi 命名 `<ts>_<sid>.jsonl`）。同一 sid 正常只有一个文件；
+    # 万一多份（复制/异常）→ 取 **mtime 最新**（与 pi 的「最近活跃」规则同源，
+    # 也与 spec_gen.current_session_file 的 mtime 兜底一致）——不用路径字典序
+    # （字典序 ≠ 时序，因果取"最新的那一份"）。
+    exact = [h for h in hits
+             if os.path.basename(h).endswith(f"_{sid}.jsonl")
+             or os.path.basename(h) == f"{sid}.jsonl"]
+    pool = exact or hits
+
+    def _mtime(path):
+        try:
+            return os.path.getmtime(path)
+        except OSError:
+            return 0.0
+
+    return max(pool, key=lambda p: (_mtime(p), p))
 
 
 def _report_session_levels(base, agent):

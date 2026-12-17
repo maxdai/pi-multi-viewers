@@ -514,18 +514,6 @@ def write_text(workdir, path, text):
         f.write(text)
 
 
-def file_size(workdir, path):
-    """文件字节数；不存在/不可读 → -1（调用方按"无效"处理）。
-
-    合并"存在性 + 大小"两次系统调用为一个判定接口：调用方（result.md
-    有效性校验）原本是 exists() + getsize() 两步，两步之间文件可能变化。
-    """
-    try:
-        return os.path.getsize(os.path.join(workdir, path))
-    except OSError:
-        return -1
-
-
 def cat_batch(bare, paths):
     """`git cat-file --batch` 批量读（一次进程读多个 rev:path）——批量读取原语。
 

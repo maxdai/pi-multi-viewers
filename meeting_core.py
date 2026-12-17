@@ -54,28 +54,6 @@ def last_message_type(messages):
     return messages[-1].get("type")
 
 
-def is_all_last(by_agent, predicate):
-    """通用判定：所有参与者最后一条消息都满足 predicate。
-
-    by_agent: {agent: list[dict]}（每个 agent 的完整消息列表，按序号升序）
-    predicate: callable(type_str) -> bool
-    返回: bool
-    """
-    for agent, msgs in by_agent.items():
-        t = last_message_type(msgs)
-        if t is None:          # 有人从未发言 → 判定不成立
-            return False
-        if not predicate(t):
-            return False
-    return True
-
-
-def is_all_last_in(by_agent, types):
-    """所有参与者最后一条消息 ∈ types。"""
-    allowed = set(types)
-    return is_all_last(by_agent, lambda t: t in allowed)
-
-
 def all_last_types(by_agent):
     """{agent: type|None} —— 判定的入参形态（None = 从未发言）。"""
     return {a: last_message_type(msgs) for a, msgs in by_agent.items()}

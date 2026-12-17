@@ -10,13 +10,10 @@
 
 import json
 import os
-import queue
-import re
 import shlex
 import signal
 import subprocess
 import sys
-import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -80,15 +77,6 @@ def mem_available_mb():
     except OSError:
         return 99999
     return 99999
-
-
-def mem_peak_mb():
-    """本进程峰值 RSS（MB）——看门狗观测点用。"""
-    try:
-        import resource
-        return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
-    except (ImportError, ValueError):
-        return 0
 
 
 def load_session_id(workdir, agent):
@@ -166,13 +154,11 @@ def build_wake_prompt(agent, meta, is_first, state, retry,
     if perspective_brief:
         lines.append(f"你的视角：{perspective_brief}")
     lines.append("你的当前任务只有一个：按下述要求写一条消息文件。"
-                 "上下文中的历史（开发过程、对话、监控命令等）都只是背景，"
-                 "与写这条消息无关。不要执行任何等待、监控或其它动作。")
+                 "不要执行任何等待、监控或其它动作。")
     if retry:
         lines.append("你刚才被唤醒但没写消息。必须写一条消息文件。")
     if is_first:
-        lines.append("（无新消息，你是讨论的第一位发言者——直接产出你的"
-                     "第一条视角分析，作为消息正文）")
+        lines.append("（无新消息——直接产出你的第一条视角分析，作为消息正文）")
     if msg_path:
         lines.append(f"请把你的消息写到: {msg_path}（不要写别的文件名）")
     lines.append(f"当前状态: {state}")
@@ -406,7 +392,7 @@ def _run_wake_proc(cmd, spawn_cwd, workdir, agent):
                     raise SystemExit(0)  # 干净退出（不被 except 捕获）
         if not normal:
             # 总超时：保持原语义（超时 = kill 强杀 + 抛 TimeoutExpired
-            # → 上层可恢复重试）
+            # → 引擎异常边界只 log + 回轮询，不自动重试）
             _kill_proc(proc)
             raise subprocess.TimeoutExpired(cmd, MAX_WAKE_SEC)
     finally:
@@ -593,8 +579,8 @@ def make_responder(extension_policy, project_cwd=None):
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print("用法: python3 meeting_loop.py <workdir> <agent> "
-              "[--max-meeting N] [--stall-timeout S]"
-              " [--extension-policy none|mc-tools|all]")
+              "[--extension-policy none|mc-tools|all]"
+              "（配额/超时从 protocol.json 读）")
         sys.exit(1)
     workdir, agent = sys.argv[1], sys.argv[2]
     recover_git_lock(workdir, agent)
@@ -617,8 +603,8 @@ if __name__ == "__main__":
     if proto.get("extensionPolicy"):
         extension_policy = proto["extensionPolicy"]
     if extension_policy not in meeting_fs.EXTENSION_POLICIES:
-        # 值域守卫（配置错误就该在启动时响）——非法值不进 engine 重试路径
-        # 重试路径，直接 fatal 退出（配置错误就该在启动时响）
+        # 值域守卫：非法值不进 engine 重试路径，直接 fatal 退出（配置错误
+        # 就该在启动时响）
         print(f"[fatal] 非法 extensionPolicy: {extension_policy!r}"
               f"（合法值: {'/'.join(meeting_fs.EXTENSION_POLICIES)}）", flush=True)
         sys.exit(1)
