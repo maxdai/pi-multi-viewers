@@ -91,7 +91,7 @@ ls ~/.pi/agent/npm/node_modules/pi-multi-viewers/scripts/mv.sh
 
 ## 用法
 
-**接口总表**（pi 内 1 个 prompt + 3 个命令；终端侧另有等价 CLI）：
+**接口总表**（pi 内 1 个 prompt + 4 个命令；终端侧另有等价 CLI）：
 
 | 入口 | 形态 | 作用 |
 |---|---|---|
@@ -104,7 +104,7 @@ ls ~/.pi/agent/npm/node_modules/pi-multi-viewers/scripts/mv.sh
 
 按使用顺序：先 `/multi-viewers-setup` 建视角（一次就够），之后 `/multi-viewers "<主题>"` 跑分析，
 分析进行中用 `/multi-viewers-say` 插话，结束后 `/multi-viewers-finish` 收尾。
-**后三个是 extension**（流程完全由代码执行、零 LLM：跑命令、门禁弹窗、观看命令交付、状态判据
+**除 `setup` 外其余四个命令都是 extension**（含 `/multi-viewers-config`；流程完全由代码执行、零 LLM：跑命令、门禁弹窗、观看命令交付、状态判据
 都走退出码/机器标记行，不靠 LLM 转述）；**`setup` 是 prompt**——写视角是内容工作，本就需要 LLM 参与。
 
 **目录可以省略**：`--view`/`--say`/`--status`/`--report`/`--wait`/`--cleanup`
@@ -126,9 +126,9 @@ scripts/mv.sh --prepare "<主题>"              # spec = question.md(+background
 scripts/mv.sh --start <spec目录>              # 启动（每个视角新建独立会话）
 #  可选：--max-meeting 15 --stall-timeout 600
 #        （配额：建环境时固化进 protocol.json，之后不可改；meeting 配额是"每 agent"）
-#  可选：--extension-policy mc-tools|none|all（默认 mc-tools = 零扩展 + 两份只读工具入口：
-#        MC 的 ctx_search + pi 内置 MCP 的 web 检索等；none = 零扩展、零依赖；
-#        all = 走 pi 默认发现。MCP 那份是内置、恒在；MC 那份缺了则可见降级）
+#  可选：--extension-policy mc-tools|none|all（默认 mc-tools = 零扩展 + 三份显式入口：
+#        MC 的 ctx_search + pi 内置 MCP + pi 内置 codemode；none = 零扩展、零依赖；
+#        all = 走 pi 默认发现。MCP/codemode 是内置常量、恒在；MC 那份缺了则可见降级）
 #  高级：--agents "a,b" 起一次性视角（不建 viewers/ 时用；prompt 入口不传它）
 
 # 观看（在 pi 会话里）：输入 !!pmv-follow —— 扩展把这条「口令」展开成真实观看命令
@@ -222,6 +222,7 @@ meeting_core.py     纯判定（冻结/终局/触发/聚合 + 状态机词汇常
 meeting_fs.py       git 层 + 协议与产物常量 + 扩展入口解析
 meeting_engine.py   唯一状态机（meeting 阶段）
 meeting_loop.py     Pi 薄壳（--session-id 新建/续接 + 视角注入）
+mv_cli.py           命令行实现（scripts/mv.sh 是 shim）
 start_discussion.py 组合层：CLI 分发 + 环境创建/启动/清理
 spec_gen.py         spec 生成（question/骨架/viewers 快照/agent 定义 + pi 环境探测）
 observability.py    观测（check_status / --report / --wait / loop 存活）

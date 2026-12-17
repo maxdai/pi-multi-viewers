@@ -12,7 +12,7 @@ pi-agents-helper（多方讨论达成共识）的平行第四代：**多视角�
 
 **决策 25（2026-11，产品重定位「过程 > result」）**：只留 meeting 阶段（无 RR/`pass`/
 `all-freezing`/`result.md`/`resultWriter`）；`freezing` 可恢复（"我此刻无话"）；
-触发 = 有别人的新 `message`；终局 = 全员 freezing 且都读到最新（或配额尽）；
+触发 = 有别的**参与者**新写的 `message`（human 不触发、不阻断终局）；终局 = 全员 freezing 且都读到最新（或配额尽）；
 终局标记 `concluded`（starter 写；stall 兜底任一 loop 写）；cleanup **脚本**导出
 `<base>-transcript.md`（失败不删目录）+ `-report.txt`（fail-open）；状态 4 态
 （`not-exists`/`running`/`done`/`stopped`）。全文见 `docs/design.md` 决策 25。
