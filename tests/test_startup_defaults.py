@@ -105,74 +105,17 @@ class TestStartupDefaultsReachProtocol(unittest.TestCase):
         self.assertEqual(p["maxMeetingRounds"], 20)
 
 
-class TestForkModeAsStartupKey(unittest.TestCase):
-    """`fork-mode` 作为启动参数键（2026-10-08）：让 `/multi-viewers`（不带 flag）
-    也能用 summary —— extension 只跑 `--start <spec>`，flag 传不进去。"""
+class TestStartupKeySet(unittest.TestCase):
+    """决策 26：启动键只剩配额类（max-meeting / stall-timeout）；
+    fork-mode / summary-front 随 fork 机制一起删掉。"""
 
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp()
-        self.agent_dir = os.path.join(self.tmp, "agent")
-        os.makedirs(self.agent_dir)
-        self._old = os.environ.get("PI_CODING_AGENT_DIR")
-        os.environ["PI_CODING_AGENT_DIR"] = self.agent_dir
-        self.spec = os.path.join(self.tmp, "spec")
-        os.makedirs(self.spec)
-        spec_gen.gen_spec_skeleton(self.spec, ["a", "b"], topic="t")
-
-    def tearDown(self):
-        if self._old is None:
-            os.environ.pop("PI_CODING_AGENT_DIR", None)
-        else:
-            os.environ["PI_CODING_AGENT_DIR"] = self._old
-        shutil.rmtree(self.tmp, ignore_errors=True)
-
-    def _run(self, **kw):
-        base = os.path.join(self.tmp, "mv-proj")
-        fs_src = os.path.join(self.tmp, "main.jsonl")
-        open(fs_src, "w").write("{}\n")
-        kw.setdefault("fork_source", fs_src)
-        # forkMode 只在有 forkSource 时写进 protocol；summary 分支会去生成摘要
-        # ⇒ 必须挡掉那次 LLM（零 LLM 测试铁律）
-        stats = {"summary_est": 1, "dropped_entries": 0, "model": "m",
-                 "keep_tail": 20000, "front_tokens": 80000,
-                 "input_entries": 1, "input_dropped": 0,
-                 "source_est": 1, "wall_sec": 1.0}
-        with mock.patch.object(meeting_loop, "generate_compact_base",
-                               return_value=(stats, "")):
-            setup_environment(Args(**kw), ["a", "b"], base, self.spec)
-        return meeting_fs.read_protocol(meeting_fs.bare_of_base(base))
-
-    def test_builtin_default_is_summary_and_in_spec(self):
-        """内置默认（2026-10-09 起 = summary）：无配置、无 flag 时落进 spec 与 protocol。"""
-        self.assertIn("fork-mode: summary",
-                      open(spec_gen.spec_startup_path(self.spec),
-                           encoding="utf-8").read())
-        self.assertEqual(self._run()["forkMode"], "summary")
-
-    def test_config_default_is_used(self):
-        meeting_fs.write_startup_config("fork-mode", "summary")
-        # spec/startup.md 里写着内置默认（优先级高于配置）⇒ 先改 spec
-        p = spec_gen.spec_startup_path(self.spec)
-        open(p, "w", encoding="utf-8").write("fork-mode: summary\n")
-        self.assertEqual(self._run()["forkMode"], "summary")
-
-    def test_cli_flag_beats_spec(self):
-        p = spec_gen.spec_startup_path(self.spec)
-        open(p, "w", encoding="utf-8").write("fork-mode: summary\n")
-        self.assertEqual(self._run(fork_mode="full")["forkMode"], "full")
-
-    def test_enum_validation_is_single_implementation(self):
-        self.assertEqual(meeting_fs.parse_startup_kv("fork-mode", "summary"),
-                         ("summary", ""))
-        val, err = meeting_fs.parse_startup_kv("fork-mode", "nope")
-        self.assertIsNone(val)
-        self.assertIn("budget/compaction/summary/full", err)
-        # 坏值进配置 ⇒ 可见忽略（不阻断）
-        with open(meeting_fs.startup_config_path(), "w", encoding="utf-8") as f:
-            f.write('{"fork-mode": "bogus"}')
-        vals, warn = meeting_fs.read_startup_config()
-        self.assertEqual(vals, {})
-        self.assertIn("fork-mode", warn)
+    def test_keys(self):
+        self.assertEqual(set(meeting_fs.STARTUP_DEFAULTS),
+                         {"max-meeting", "stall-timeout"})
+        for gone in ("fork-mode", "summary-front", "max-rr"):
+            val, err = meeting_fs.parse_startup_kv(gone, "1")
+            self.assertIsNone(val)
+            self.assertIn("未知的键", err)
 
 
 if __name__ == "__main__":

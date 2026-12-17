@@ -1,7 +1,9 @@
 # 多视角分析协议（meeting 引擎，{N} 视角）
 
 **你是 {AGENT_NAME}**（视角任务书见 system prompt）。
-参与者：{PARTICIPANTS_DISPLAY}。分析主题见 `question.md`。
+参与者：{PARTICIPANTS_DISPLAY}。
+分析主题：{TOPIC}
+本轮的问题与要求见 `{QUESTION_PATH}`（需要细节时读它）。
 
 ## 背景
 {BACKGROUND}
@@ -65,7 +67,7 @@ to: all                     # 必填字段（值由本地循环填）
 ## 上下文中的项目规则与本协议的关系
 
 你的上下文里可能带有发起分析的主项目的规则（如 cwd 的 `AGENTS.md`——
-fork 模式会自动发现它）。其中的**流程性条款不适用于本讨论**：例如
+agent 的 cwd 就是主项目，会自动发现它）。其中的**流程性条款不适用于本讨论**：例如
 "每次改动先 commit"、"阶段性完成即 push"、"改动后跑全量测试"等，
 在本讨论中一律由本地循环或发起方负责，你**不要**执行。
 

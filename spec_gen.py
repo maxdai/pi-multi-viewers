@@ -118,7 +118,7 @@ def pi_sessions_dir(cwd):
 
     pi 的 session 目录编码 = "--" + 去首尾斜杠 + 内斜杠换 "-" + "--"
     （/root/x → --root-x--；/tmp → --tmp--）。此前该约定在
-    _detect_pi_model_thinking 与 resolve_fork_source 两处字面量重复，
+    _detect_pi_model_thinking 与 current_session_file 两处字面量重复，
     AGENTS.md 明言"编码错一根横线 = 静默解析不到"——风险点不应复制。
     """
     # pi 的目录选择（`session-manager.ts:1906`）：
@@ -138,7 +138,7 @@ def pi_sessions_dir(cwd):
 def current_session_file():
     """当前主 pi 的 session 文件路径（解析不到 → 空串）。
 
-    **查找规则的唯一实现**（此前两处各写一遍：resolve_fork_source 按
+    **查找规则的唯一实现**（此前多处各写一遍），
     PI_SESSION_ID 匹配文件名、_detect_pi_model_thinking 兜底取目录内
     **字典序最后**——同一概念两套规则，兜底可能选到别的 session）。
     规则：PI_SESSION_FILE（pi 直接给的路径，最精确）→ PI_SESSION_ID
@@ -185,32 +185,6 @@ def _newest_by_mtime(paths):
     if best:
         return best
     return sorted(paths)[-1] if paths else ""
-
-
-def resolve_fork_source():
-    """从主 pi 环境（PI_SESSION_ID）解析当前 session 文件绝对路径
-    （fork-only 启动必需，2026-09-09 从 wrapper 收归——session 文件发现
-    逻辑与 _detect_pi_model_thinking 同款路径约定）。
-
-    sessions 目录编码 = "--" + 去首尾斜杠内斜杠换 "-" + "--"。
-    返回 (fork_source 或 None, error)——PI_SESSION_ID 未注入/文件缺失
-    都是明确错误（fork-only 无静默退化）。
-    """
-    sid = os.environ.get("PI_SESSION_ID") or ""
-    if not sid:
-        return None, ("错误: PI_SESSION_ID 未注入——多视角分析必须在主 pi "
-                      "session 内经 wrapper 启动。若确实在 session 内，"
-                      "检查是否有扩展接管了 bash 工具（如 AFT 的 "
-                      "`~/.config/cortexkit/aft.jsonc` 未设 \"bash\": false）"
-                      "——接管后 pi 的环境变量不会传入 bash")
-    # 委托 current_session_file（查找规则单点）；这里只管错误语义
-    path = current_session_file()
-    if not path or sid not in os.path.basename(path):
-        sdir = pi_sessions_dir(os.getcwd())
-        enc = os.path.basename(sdir)
-        return None, (f"错误: 未找到主 session 文件（{enc}/*_{sid}.jsonl）"
-                      "——fork-only 模式必须挂载主 session")
-    return path, None
 
 
 def _spec_read(spec_dir, rel):
@@ -348,7 +322,8 @@ def gen_spec_skeleton(spec_dir, participants, topic=None, background=None,
 
 
 def gen_agents_md(args, agent, participants, spec_background=None,
-                 main_pi_cwd=None, extension_policy=None):
+                 main_pi_cwd=None, extension_policy=None,
+                 topic=None, question_path=None):
     """meeting 协议 AGENTS.md（共享协议 + background；身份/立场在 agent
     定义/question.md）。
 
@@ -358,6 +333,9 @@ def gen_agents_md(args, agent, participants, spec_background=None,
       background.md 是人工编辑的讨论内容（用户审核 spec 时看），cwd 是
       环境事实（程序化写入），分开保持各自干净。None（手动场景）→ 节隐藏。
     """
+    topic_txt = (topic if topic is not None
+                 else (getattr(args, "topic", None) or "（见 question.md）"))
+    qpath = question_path or "question.md"
     others = [p for p in participants if p != agent]
     sample = others[0] if others else "x"
     background = (spec_background if spec_background is not None
@@ -387,15 +365,17 @@ def gen_agents_md(args, agent, participants, spec_background=None,
     if policy == "mc-tools" and meeting_fs.resolve_mc_tools_entry()[0]:
         history_section = (
             "\n## 需要项目历史时\n\n"
-            "你的上下文来自发起分析的会话，覆盖不到更早的决策与实测记录。这类问题可以用\n"
-            "`ctx_search` 检索本项目的历史记忆。项目文件（代码/文档）优先——记忆可能落后于\n"
-            "代码，冲突时以文件为准。\n")
+            "你的上下文是一个新会话（不带主 pi 的对话历史）。需要项目历史、更早的"
+            "决策与实测记录时可用 `ctx_search` 检索本项目的历史记忆。"
+            "项目文件（代码/文档）优先——记忆可能落后于代码，冲突时以文件为准。\n")
     else:
         history_section = ""
     out = tpl.format(
         AGENT_NAME=agent,
         N=str(len(participants)),
         PARTICIPANTS_DISPLAY="、".join(participants),
+        TOPIC=topic_txt,
+        QUESTION_PATH=qpath,
         SAMPLE_OTHER=sample,
         BACKGROUND=background,
         MAIN_PI_CWD_SECTION=cwd_section,
@@ -436,11 +416,7 @@ _SPEC_STARTUP_HEADER = (
     "# 这些值由 `--prepare` 按「你的默认值配置」填入；**在这里改 = 只影响本轮**\n"
     "# （相当于\"特别指定\"）。删除某行 = 该键回落到默认值配置。\n"
     "# 合法键：max-meeting（meeting 每 agent 发言配额）、\n"
-    "#         stall-timeout（无进展超时秒数）、summary-front（定向摘要的前部规模，\n"
-    "#         tokens est，默认 %d）——这三个是 ≥1 的整数；\n"
-    "#         fork-mode（fork 源模式：%s，默认 %s）是枚举。\n"
-    % (meeting_fs.DEFAULT_SUMMARY_FRONT_TOKENS,
-       "/".join(meeting_fs.FORK_MODES), meeting_fs.DEFAULT_FORK_MODE)
+    "#         stall-timeout（无进展超时秒数）——均为 ≥1 的整数。\n"
 )
 
 
@@ -517,9 +493,12 @@ def resolve_startup(cli_values, spec_dir=None):
 def gen_protocol(topic, participants, max_meeting,
                  extension_policy=meeting_fs.DEFAULT_EXTENSION_POLICY,
                  stall_timeout=DEFAULT_STALL_TIMEOUT,
-                 fork_source=None, fork_cwd=None,
-                 fork_mode=meeting_fs.DEFAULT_FORK_MODE):
-    """protocol.json（meeting 模式；决策 25：无 resultWriter / maxRRRounds）。"""
+                 project_cwd=None):
+    """protocol.json（meeting 模式；决策 25/26）。
+
+    projectCwd：agent 进程的 cwd（= 主项目目录）。决策 26 起不再有 forkSource /
+    forkMode——每个视角从零新建自己的 session；cwd 是它与主项目唯一的连接。
+    """
     proto = {
         "mode": "meeting",
         "protocol_version": 2,
@@ -529,19 +508,14 @@ def gen_protocol(topic, participants, max_meeting,
         "stallTimeoutSeconds": stall_timeout,
         "commitPolicy": "one-message-per-commit",
     }
+    if project_cwd:
+        proto["projectCwd"] = project_cwd
     # 显式写出扩展策略（值域与默认值的家在 meeting_fs；此处只写选定值）。
-    # 非法值就地报错（不落盘半成品）——与 forkMode 同款：配置错误不进运行时
+    # 非法值就地报错（不落盘半成品）——配置错误不进运行时
     if extension_policy not in meeting_fs.EXTENSION_POLICIES:
         raise ValueError(f"非法 extension_policy: {extension_policy!r}"
                          f"（合法值: {'/'.join(meeting_fs.EXTENSION_POLICIES)}）")
     proto["extensionPolicy"] = extension_policy
-    if fork_source:
-        # fork 模式（多视角）：首唤挂载主 session + cwd=主项目
-        # forkMode 取值域与默认值的定义在 meeting_fs（FORK_MODES /
-        # DEFAULT_FORK_MODE，单一事实源）；此处只写入选定值
-        proto["forkSource"] = fork_source
-        proto["forkCwd"] = fork_cwd or os.getcwd()
-        proto["forkMode"] = fork_mode
     return proto
 
 

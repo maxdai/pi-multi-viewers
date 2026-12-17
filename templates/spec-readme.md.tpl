@@ -36,9 +36,9 @@ agent 当成"该做的事"。question.md 的任务定义越明确，agent 越不
 
 **作用**：注入每个 agent 的协议文件（AGENTS.md 背景节）。
 
-fork 机制已让每个 agent 携带发起分析时的对话上下文（默认 summary 模式：
-按预算裁剪+折叠），所以**不需要**在这里复述对话内容。这里只写**显式
-约定的边界**，例如：
+每个 agent 是**新建的独立会话**（不继承主 pi 的对话历史，决策 26）——
+它知道的只有：自己的视角任务书、本协议文件、question.md、项目文件（cwd）。
+所以**必要背景**（为什么问这个、已知约束、之前查过什么）请写在这里，例如：
 
 - 分析只聚焦某些方面（"不讨论 API 设计"）
 - 已知的硬约束（"必须保持向后兼容"）
@@ -51,8 +51,7 @@ fork 机制已让每个 agent 携带发起分析时的对话上下文（默认 s
 **作用**：本轮的配额等启动参数。`--prepare` 按你设的默认值写好；**直接改这里
 = 只影响本轮**（相当于"特别指定"），删掉某行则该键回落到默认值。
 
-可设：`max-meeting`（meeting 每 agent 发言配额）、`stall-timeout`（无进展超时秒数）、
-`fork-mode`（`budget`/`compaction`/`summary`/`full`）、`summary-front`。
+可设：`max-meeting`（meeting 每 agent 发言配额）、`stall-timeout`（无进展超时秒数）。
 改默认值：`/multi-viewers-config <键> <值>`。
 
 ## models.md —— 模型配置（可选）

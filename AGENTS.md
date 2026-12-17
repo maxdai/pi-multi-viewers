@@ -6,7 +6,7 @@
 ## 项目目的
 
 pi-agents-helper（多方讨论达成共识）的平行第四代：**多视角协同分析**（缩写 pmv）。
-把主 pi session **fork** 成 N 个视角 agent（人物/开发准则等稳定视角），
+为 N 个视角各起一个 agent（人物/开发准则等稳定视角；各自新建独立会话），
 各带视角任务书，在 meeting 协议下交锋/修正。与 pi-agents-helper
 共享 meeting 协议核心（core/fs/engine），独立演化、互不依赖。
 
@@ -17,13 +17,19 @@ pi-agents-helper（多方讨论达成共识）的平行第四代：**多视角�
 `<base>-transcript.md`（失败不删目录）+ `-report.txt`（fail-open）；状态 4 态
 （`not-exists`/`running`/`done`/`stopped`）。全文见 `docs/design.md` 决策 25。
 
-## 架构（fork-only，唯一模式）
+**决策 26（2026-11，不继承主 session）**：每个视角**从零新建自己的 session**
+（`pi --session-id <uuid>` + `--name`；首唤/续接同形）；不 fork 主 pi 的对话历史
+（对它是重复信息）。上下文 = 视角任务书 + 协议（主题/background/question 绝对路径）
++ 项目 cwd + 它自己的历次发言。删净：fork 源生成/四模式/定向摘要（决策 24）/
+handoff/边界条目/fork 启动键与 CLI flag。全文见 `docs/design.md` 决策 26。
+
+## 架构
 
 ```
 meeting_core.py      纯逻辑判定——无 I/O（判定只看参与者，human 视而不见）
 meeting_fs.py        git/文件层
 meeting_engine.py    【唯一状态机】+ 协议信号 + responder 注入
-meeting_loop.py      Pi 薄壳：首唤生成 fork 源 + `--session` 打开 → 存 sid → `--session-id` 续接
+meeting_loop.py      Pi 薄壳：`--session-id` 新建/续接 → 存 sid + 视角注入
 fake_agent.py        测试薄壳：responder = 随机决策
 start_discussion.py  组合层：CLI 分发 + 环境创建/启动/清理（_resolve_spec / setup_environment）
 spec_gen.py          spec 生成层（question/骨架/viewers 校验与快照/agent 定义 + pi 环境探测）
@@ -44,7 +50,7 @@ extensions/multi-viewers/  【单一扩展单元】index.ts = 四命令 + 一个
                            ⚠ extensions/ 平级禁放 .ts 助手（加载器会把平级文件当独立扩展）
 prompts/multi-viewers-setup.md  /multi-viewers-setup 建视角入口（建议→你定→**mv.sh --set-viewer** 落盘→给审）
                            # 那四条本来写进 prompt 的纪律（命名/不覆盖/非空/校验）改由命令保证
-docs/design.md       设计文档（fork 源模式与规模口径 + 决策记录）
+docs/design.md       设计文档（上下文与产物口径 + 决策记录）
 docs/durable-subagent-rebuild.md  durable subagent 重构的**可行性提要**（非计划；触发条件固定后再议）
 docs/test-methodology.md  测试方法论条目的仓库（制度与方法细节，AGENTS 不逐条同步）
 docs/release.md      发版与安装的操作细节（核验链 / registry 判据 / 安装路径）
@@ -56,21 +62,20 @@ docs/reviews/        自我审阅存档（多视角自审报告原文 + 索引/�
 tests/               测试（unittest discover tests）
 ```
 
-**fork 三件套**（初始化层与 pi-agents-helper 的全部差异所在）：
+**初始化三件套**（与 pi-agents-helper 的全部差异所在）：
 
-1. **session fork**：首唤由本地循环生成 **fork 源文件**（`meeting_fs.build_fork_source`：从主 session 按模式裁剪——`summary` 定向摘要（**默认**，2026-10-09 起；决策 24：远端摘要+近端原始窗口）；`budget` 预算+折叠；`compaction` 按 compaction 边界；`full` 全量），再用 `pi --session <fork 源> --name <分析名>-<视角名>` 打开；后续唤醒 `--session-id <sid>` 续接（sid 存 `status-<agent>.json`，预生成 UUID）。
-   - **不用 `pi --fork`**：全量拷贝（长会话必超窗）且无法在尾部注入切换叙事（数字见 `docs/design.md` 二）
-   - 切换叙事（2 对"停止旧任务 → 新任务说明"对话）注入在 fork 源尾部——切断历史叙事惯性；主题取自 `protocol.json.topic`（**不**二次解析 question.md）
-   - `--name` 是显示名 label（session_info entry），不劫持 id（id 归机制=UUID，名字归人）；规模/口径见 `docs/design.md`
-2. **cwd = 主项目**（forkCwd）：agent 直接读项目文件；work_dir 仅消息交换
-   区，prompt 中所有路径**绝对化**（msg_path / meta 路径）
+1. **新建独立 session**（决策 26）：首唤 `pi --session-id <预生成 uuid> --name
+   <分析名>-<视角名> --session-dir <base>/pi-sessions`（pi 文档：该 id 不存在则
+   创建）；续接同一条 `--session-id`（不带 `--name`）。**不继承主 pi 的历史**
+   （`--name` 是显示名 label，不劫持 id）。
+2. **cwd = 主项目**（协议 `projectCwd`）：agent 直接读项目文件；work_dir 仅消息
+   交换区，prompt 中所有路径**绝对化**（msg_path / meta 路径）。
 3. **协议注入**：work-X/AGENTS.md（讨论协议）不在主项目祖先链上，pi 不会
    自动发现——wake_llm 无条件 `--append-system-prompt` 注入（视角 prompt_file
-   同理）。e2e 曾暴露缺口：无注入时靠模型能力偶尔跑通，非设计保证
+   同理）。主题与 question.md 绝对路径**写进协议模板**（新会话没有历史可提）。
 
-**上下文三层**：fork 对话历史（自动）+ 主项目文件（自动，含 cwd/AGENTS.md
-祖先发现）+ spec background.md（人工可选边界约定——prepare 蒸馏机制已
-移除，fork 使其冗余；background 只写显式边界，不复述对话）。
+**上下文三层**：视角任务书（system prompt）+ 协议（含 background：**唯一人工
+边界入口**——必要背景写这里，不再从主 pi 对话自动带入）+ 主项目文件。
 
 **agent 进程环境**：`GIT_CEILING_DIRECTORIES`（git 上溯防护）——注入点
 `meeting_loop._spawn_env`。**扩展策略（决策 20）：三档**
@@ -94,15 +99,10 @@ session 形态**上都落在关键路径上（loop 等进程退出才继续）�
 
 **主 pi 完全不受影响**（只改我们 spawn 的 agent 进程命令行；主 pi 的 MC/历史学家照常）。
 
-**关键约定**：pi sessions 目录编码 = `--` + 去首尾斜杠内斜杠换 `-` + `--`（目录可被 `PI_CODING_AGENT_SESSION_DIR` / `--session-dir` / settings 覆盖——见 `docs/design.md` 六）
-（`/tmp` → `--tmp--`；wrapper 解析 fork 源依赖它，编码错一根横线 = 静默
-解析不到——已加显式报错）。**fork-only fail-fast**：缺 fork 源 = 明确报错
-（loop/start/wrapper 三层），无静默退化（无上下文的视角分析违背产品本质）。
-
-**fork 容量约束**：fork 携带的是 session **原始条目**（主 pi 实际发送的上下文由
-压缩层在渲染时生成，不在条目里）⇒ 长会话只能用**有界**模式——四模式的值域、默认模式
-（`summary`，2026-10-09 起）、各模式的规模与代价，见 `docs/design.md` §二与决策 24
-（本文件不复述数字）。失败面一条：摘不出来 ⇒ **可见回落 `budget`**，不阻断分析。
+**关键约定**：旧版分析目录（protocol 无 `projectCwd`、带 `forkSource`）→ loop
+明确 `[fatal]` 要求重建（不静默退化）；`--start` 不再读 `PI_SESSION_ID`
+（脚本/CI 直接可跑）。`PI_SESSION_ID`/`PI_SESSION_FILE` 仍用于目录定位与模型
+探测（`spec_gen.current_session_file`，mtime 兜底）。
 
 **viewers/ 分支约定**：spec 的 `agents/` 目录存在 = 显式模式（优先）；
 不存在 → 项目 cwd 的 `viewers/*.md` 发现（文件名即 agent 名：中文合法，
@@ -135,12 +135,12 @@ meeting_loop 通过注入 responder 复用。human 插话**不参与**判定与�
 沿用 pi-agents-meeting-discuss / pi-agents-helper 的全部原则（确定性归
 loop、状态从 git 共享事实推导、单一事实源 = protocol.json、无静默铁律、
 测试对象 = 生产对象、新概念禁令、信息层/流程层分离、human 保留名），
-并新增（fork 模式专属）：
+并新增（本项目专属）：
 
-1. **fork-only**：唯一模式。缺 fork 源 = 明确报错——不提供无上下文退化
-   （违背产品本质）；脚本场景先 `pi --print` 造引导 session。
-2. **初始化三件套集中在 loop**：fork 源 + 视角注入 + 命名，其余层
-   （协议/引擎/human 通道/结果回流）与 pi-agents-helper 零差异。
+1. **独立会话**：每个视角新建自己的 session（决策 26）——上下文只由视角 +
+   协议 + 项目 + 自己的历次发言构成；不继承主 pi 历史。
+2. **初始化三件套集中在 loop**：新建 session + 视角注入 + 命名，其余层
+   （协议/引擎/human 通道）与 pi-agents-helper 零差异。
 3. **稳定资产与每次分析分离**：视角 = viewers/ 项目资产（写好长期用），
    主题 = question.md（每次变）；不把视角内容散落进每次的 spec。
 4. **单一事实源（骨架）**：spec 骨架生成只在 `gen_spec_skeleton` 一份
@@ -156,8 +156,8 @@ loop、状态从 git 共享事实推导、单一事实源 = protocol.json、无�
 
 ## 设计文档
 
-- `docs/design.md`：本项目设计文档——fork 源模式与**规模口径**（产物侧
-  指纹 / 消费侧规模 / 校准比）、决策记录（含被否决方案与重估触发条件）
+- `docs/design.md`：本项目设计文档——上下文与产物口径、决策记录（含被否决
+  方案与重估触发条件）
 - `docs/examples/first-experiment/`：首次实验存档（2026-09-09，历史）——机制验证结论、
   协议/视角模板原型（措辞经实验验证）、三条真实消息（可作 loop 测试 fixture）
 - `docs/test-methodology.md`：测试方法条目仓库（制度、具体方法与历史实例）

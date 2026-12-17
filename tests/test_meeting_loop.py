@@ -115,8 +115,7 @@ class TestWakeLlm(unittest.TestCase):
 
             os.path.isdir = fake_isdir
             return meeting_loop.wake_llm(self.workdir, "a", "PROMPT",
-                                         fork_source=self.src,
-                                         fork_cwd=self.fork_cwd)
+                                         project_cwd=self.fork_cwd)
         finally:
             meeting_loop.MAX_WAKE_SEC = orig_max
             os.path.isdir = orig_isdir
@@ -311,35 +310,21 @@ class TestKillProc(unittest.TestCase):
         self.assertTrue(proc.killed)
 
 
-class TestForkWake(unittest.TestCase):
-    """fork-only 语义（2026-09-09 收敛：删除 legacy 分支）。
+class TestFreshSession(unittest.TestCase):
+    """决策 26：每个视角**从零新建自己的 session**（不继承主 pi 历史）。
 
-    - 首唤（无已存 sid）→ --fork <src> + --name + 预生成 --session-id
-      （UUID——parse 失败也有确定 id）；spawn cwd = fork_cwd（主项目）
-    - 续接（sid 已存）→ --session-id，无 --fork；cwd 仍 = fork_cwd
-    - 未配置 fork 源 → RuntimeError（不再静默退化 legacy）
-    - 协议注入：workdir/AGENTS.md 存在 → --append-system-prompt（缺口修复）
+    - 首唤（无已存 sid）→ `--session-id <预生成 uuid>`（pi 文档：不存在则创建）
+      + `--name <显示名>`；cwd = project_cwd（主项目）
+    - 续接（sid 已存）→ 同一条 `--session-id`（**不再带 --name**）
+    - 不再有 fork 源文件 / 切换叙事 / 边界条目 / fork-only 报错
+    - 协议注入：workdir/AGENTS.md 存在 → --append-system-prompt
     """
 
     def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="fork-wake-test-")
+        self.tmp = tempfile.mkdtemp(prefix="fresh-wake-test-")
         self.workdir = os.path.join(self.tmp, "work-a")
         os.makedirs(self.workdir)
         self.base = os.path.dirname(self.workdir)
-        self.src = os.path.join(self.tmp, "main-session.jsonl")
-        with open(self.src, "w") as f:
-            # compaction 裁剪需要 compaction 条目
-            f.write('{"type":"session","id":"src","version":3}\n')
-            f.write('{"type":"message","id":"old1","parentId":null,'
-                    '"timestamp":"2026-09-09T00:00:00.000Z",'
-                    '"message":{"role":"user","content":"旧历史"}}\n')
-            f.write('{"type":"message","id":"keep1","parentId":"old1",'
-            '"timestamp":"2026-09-09T00:02:00.000Z",'
-            '"message":{"role":"assistant","content":"保留的内容"}}\n')
-            # compaction 追加在锚点之后（真实 pi 顺序：comp_idx > kept_idx）
-            f.write('{"type":"compaction","id":"c1","parentId":"keep1",'
-            '"timestamp":"2026-09-09T00:03:00.000Z",'
-            '"summary":"压缩摘要","firstKeptEntryId":"keep1"}\n')
         self.cwd_main = os.path.join(self.tmp, "main-project")
         os.makedirs(self.cwd_main)
 
@@ -349,11 +334,7 @@ class TestForkWake(unittest.TestCase):
         meeting_loop._current_proc = None
 
     def _run(self, proc, **kwargs):
-        kwargs.setdefault("fork_source", self.src)
-        kwargs.setdefault("fork_cwd", self.cwd_main)
-        # 本类测命令构造：模式显式取 compaction（折叠类模式会改写条目/加 preface，
-        # 断言对象不同）——budget 路径由 test_meeting_fs 覆盖
-        kwargs.setdefault("fork_mode", "compaction")
+        kwargs.setdefault("project_cwd", self.cwd_main)
         orig_popen = subprocess.Popen
         orig_isdir = os.path.isdir
         try:
@@ -372,96 +353,45 @@ class TestForkWake(unittest.TestCase):
             subprocess.Popen = orig_popen
             os.path.isdir = orig_isdir
 
-    def test_first_wake_uses_fork_name_and_predetermined_sid(self):
-        """首唤：fork 源 + --session 直接打开 + --name；cwd=主项目。"""
+    def test_first_wake_uses_session_id_and_name(self):
+        """首唤：--session-id（预生成 uuid，pi 自动创建）+ --name；无 --session。"""
         proc = FakeProc("ok", out='{"type":"session","id":"uuid-1"}')
         result, pm = self._run(proc)
         args, kwargs = pm.call_args
         cmd = args[0]
-        self.assertNotIn("--fork", cmd)
-        self.assertIn("--session", cmd)
-        active_src = cmd[cmd.index("--session") + 1]
-        self.assertTrue(active_src.endswith(".jsonl"))
-        self.assertIn("fork-src-", active_src)
-        # 内容：header(新id/cwd) + 锚点条目 + compaction（自然位置）
-        with open(active_src) as f:
-            fl = [json.loads(x) for x in f]
-        self.assertEqual(fl[0]["type"], "session")
-        self.assertEqual(fl[0]["cwd"], self.cwd_main)
-        self.assertEqual(fl[1]["type"], "message")
-        # 保留条目 + 尾部切换叙事（4 回合：user/assistant ×2）
-        self.assertEqual([e.get("type") for e in fl[1:3]], ["message", "compaction"])
-        self.assertEqual([e.get("id") for e in fl[1:3]], ["keep1", "c1"])
-        turns = fl[3:]
-        # 4 条切换叙事（2 对）+ 1 条边界条目（本轮起点的显式标记）
-        self.assertEqual(len(turns), 5)
-        self.assertEqual(turns[-1].get("customType"), "mv.analysis-start")
-        self.assertNotIn("message", turns[-1])
-        self.assertEqual([t["message"]["role"] for t in turns if "message" in t],
-                         ["user", "assistant", "user", "assistant"])
-        msgs = [t for t in turns if "message" in t]
-        self.assertIn("停止之前的任务",
-                      msgs[0]["message"]["content"][0]["text"])
-        self.assertIn("「a」", msgs[2]["message"]["content"][0]["text"])  # 视角名
-        # R7：切换叙事**不拼视角文件正文**——身份/任务书的唯一来源是
-        # system prompt 注入；此处只交代"在哪"（此前拼整个 agent 定义
-        # 文件正文，形成第三处身份措辞 + 500 字截断分支）
-        new_task = msgs[2]["message"]["content"][0]["text"]
-        self.assertIn("已在 system prompt 中注入", new_task)
-        self.assertNotIn("## 你的视角任务书", new_task)
+        self.assertNotIn("--session", cmd)
+        self.assertIn("--session-id", cmd)
+        sid_arg = cmd[cmd.index("--session-id") + 1]
+        self.assertEqual(len(sid_arg), 36)          # uuid4
         self.assertIn("--name", cmd)
         self.assertTrue(cmd[cmd.index("--name") + 1].endswith("-a"))
-        self.assertNotIn("--session-id", cmd)  # id 已写进 header，pi 沿用
+        self.assertIn("--session-dir", cmd)
         self.assertEqual(kwargs["cwd"], self.cwd_main)
-        self.assertEqual(result, ("uuid-1", 0))
+        self.assertEqual(result[1], 0)
+        # 返回/存档的 sid 以 pi 输出为准（parse 覆盖预生成值）
+        self.assertEqual(result[0], "uuid-1")
         with open(os.path.join(self.base, "status-a.json")) as f:
-            self.assertEqual(json.load(f), {"sessionID": "uuid-1"})
-
-    def test_handoff_uses_topic_from_protocol(self):
-        """P1：切换叙事的主题来自调用方传入（protocol.json.topic）——
-        不再二次解析 question.md（旧实现只认 `# 分析主题` 前缀，CLI 路径
-        生成的 `# 讨论主题：` 会静默退化为“见 question.md”）。"""
-        with open(os.path.join(self.workdir, "question.md"), "w",
-                  encoding="utf-8") as f:
-            # 这里刻意写**正确的**前缀（"# 分析主题："）——若实现回退去解析
-            # question.md，就会读到它；正确行为是只认 protocol.topic
-            f.write("# 分析主题：question.md 里的主题\n")
-        proc = FakeProc("ok", out='{"type": "session", "id": "uuid-1"}')
-        _, pm = self._run(proc, topic="来自 protocol 的主题")
-        cmd = pm.call_args[0][0]
-        src = cmd[cmd.index("--session") + 1]
-        turns = [json.loads(x) for x in open(src)][3:]
-        # 排除边界条目（custom_message，无 message 字段——本轮起点的显式标记）
-        text = " ".join(t["message"]["content"][0]["text"]
-                        for t in turns if "message" in t)
-        self.assertIn("来自 protocol 的主题", text)
-        self.assertNotIn("见 question.md", text)
+            self.assertEqual(json.load(f)["sessionID"], "uuid-1")
+        self.assertFalse([f for f in os.listdir(self.base)
+                          if f.startswith("fork-src-")])
 
     def test_second_wake_continues_saved_sid(self):
-        """续接：sid 已存 → --session-id 续接，无重复 --fork；cwd 仍=主项目。"""
+        """续接：sid 已存 → --session-id 续接，不再带 --name；cwd 仍=主项目。"""
         meeting_loop.save_session_id(self.workdir, "a", "uuid-1")
         proc = FakeProc("ok", out='{"type":"session","id":"uuid-1"}')
         _, pm = self._run(proc)
         args, kwargs = pm.call_args
         cmd = args[0]
-        self.assertNotIn("--fork", cmd)
         self.assertIn("--session-id", cmd)
         self.assertEqual(cmd[cmd.index("--session-id") + 1], "uuid-1")
+        self.assertNotIn("--name", cmd)
         self.assertEqual(kwargs["cwd"], self.cwd_main)
 
-    def test_missing_fork_source_raises(self):
-        """fork-only：未配置 fork 源 → 明确报错（不再静默退化 legacy）。"""
-        proc = FakeProc("ok")
-        with self.assertRaises(RuntimeError):
-            self._run(proc, fork_source=None)
-
     def test_protocol_agents_md_injected(self):
-        """协议注入缺口修复：workdir/AGENTS.md 存在 → --append-system-prompt
-        （视角 prompt_file + 协议各一次）。"""
+        """协议注入：workdir/AGENTS.md 存在 → --append-system-prompt（视角 + 协议各一次）。"""
         proto = os.path.join(self.workdir, "AGENTS.md")
         with open(proto, "w") as f:
             f.write("# 协议")
-        # 视角注入路径（pi-agent.json.prompt_file）也建好
         pdir = os.path.join(self.workdir, ".pi/agent")
         os.makedirs(pdir, exist_ok=True)
         with open(os.path.join(pdir, "a.md"), "w") as f:
@@ -480,6 +410,7 @@ class TestForkWake(unittest.TestCase):
         _, pm = self._run(proc)
         cmd = pm.call_args[0][0]
         self.assertNotIn(os.path.join(self.workdir, "AGENTS.md"), cmd)
+
 
 class TestWakePromptIdentity(unittest.TestCase):
     """wake prompt 身份锚定（2026-09-09 e2e 三轮对策）：最后一条 user
@@ -557,10 +488,9 @@ class TestResponderAbsolutePaths(unittest.TestCase):
         cap = self._capture()
         self.assertIn(os.path.join(self.workdir, "b/0001.md"), cap["prompt"])
 
-    def test_fork_kwargs_forwarded(self):
-        cap = self._capture(fork_source="/src/s.jsonl", fork_cwd="/proj")
-        self.assertEqual(cap["kwargs"]["fork_source"], "/src/s.jsonl")
-        self.assertEqual(cap["kwargs"]["fork_cwd"], "/proj")
+    def test_project_cwd_forwarded(self):
+        cap = self._capture(project_cwd="/proj")
+        self.assertEqual(cap["kwargs"]["project_cwd"], "/proj")
 
 class TestBuildWakePrompt(unittest.TestCase):
     """build_wake_prompt：未读消息清单格式（打磨项 2026-09-01 去陈旧标注）。"""
@@ -712,7 +642,7 @@ class TestExtensionPolicy(unittest.TestCase):
             os.makedirs(wd)
             cmd, _ = meeting_loop._build_wake_cmd(
                 wd, "a", "sid", {"model": "", "thinking": "", "prompt_file": ""},
-                None, tmp, os.path.join(base, "pi-sessions"), False,
+                tmp, os.path.join(base, "pi-sessions"), False,
                 policy, "唤醒")
         return cmd
 
@@ -781,7 +711,7 @@ class TestExtensionPolicy(unittest.TestCase):
             wd = os.path.join(base, "work-a")
             os.makedirs(wd)
             cfg = {"model": "prov/model-x", "thinking": "max", "prompt_file": ""}
-            args = (wd, "a", "sid", cfg, None, tmp,
+            args = (wd, "a", "sid", cfg, tmp,
                     os.path.join(base, "pi-sessions"), False)
             with mock.patch("meeting_fs.resolve_mc_tools_entry",
                             return_value=(None, "模拟：没装 MC")), \
@@ -824,7 +754,7 @@ class TestExtensionPolicy(unittest.TestCase):
                     contextlib.redirect_stdout(buf):
                 meeting_loop._build_wake_cmd(
                     wd, "a", "sid", {"model": "", "thinking": "",
-                                     "prompt_file": ""}, src, tmp,
+                                     "prompt_file": ""}, tmp,
                     os.path.join(base, "pi-sessions"), True, "mc-tools", "唤醒")
         out = buf.getvalue()
         # 生效以本档核心能力（MC 的 ctx_search）为准；内置 MCP 恒在、在原因里说明
@@ -853,7 +783,7 @@ class TestExtensionPolicy(unittest.TestCase):
                 cmd, _ = meeting_loop._build_wake_cmd(
                     wd, "a", "sid",
                     {"model": "", "thinking": "", "prompt_file": ""},
-                    None, tmp, os.path.join(base, "pi-sessions"), False,
+                    tmp, os.path.join(base, "pi-sessions"), False,
                     "mc-tools", "唤醒")
         for flag in ("--no-extensions", "--no-skills",
                      "--no-prompt-templates", "--no-themes"):
@@ -882,7 +812,7 @@ class TestExtensionPolicy(unittest.TestCase):
                     meeting_loop._build_wake_cmd(
                         wd, "a", "sid",
                         {"model": "", "thinking": "", "prompt_file": ""},
-                        None, tmp, os.path.join(base, "pi-sessions"), False,
+                        tmp, os.path.join(base, "pi-sessions"), False,
                         "mc-tools", "唤醒")
             self.assertIn("mc-tools", str(cm.exception))
 

@@ -46,17 +46,15 @@ class TestGenProtocol(unittest.TestCase):
         with self.assertRaises(ValueError):
             gen_protocol("t", ["a", "b"], 5, extension_policy="whatever")
 
-    def test_fork_fields(self):
-        """fork 模式（多视角）：--fork-source → protocol.json 写入
-        forkSource/forkCwd；不传则两字段不出现（legacy 兼容）。"""
-        p = gen_protocol("t", ["a", "b"], 5,
-                         fork_source="/x/sessions/main.jsonl",
-                         fork_cwd="/proj")
-        self.assertEqual(p["forkSource"], "/x/sessions/main.jsonl")
-        self.assertEqual(p["forkCwd"], "/proj")
+    def test_project_cwd_field(self):
+        """决策 26：protocol.json 只写 projectCwd（agent 进程的 cwd = 主项目）；
+        不再有 forkSource/forkCwd/forkMode。"""
+        p = gen_protocol("t", ["a", "b"], 5, project_cwd="/proj")
+        self.assertEqual(p["projectCwd"], "/proj")
+        for k in ("forkSource", "forkCwd", "forkMode"):
+            self.assertNotIn(k, p)
         p2 = gen_protocol("t", ["a", "b"], 5)
-        self.assertNotIn("forkSource", p2)
-        self.assertNotIn("forkCwd", p2)
+        self.assertNotIn("projectCwd", p2)
 
 
 class TestGenQuestion(unittest.TestCase):

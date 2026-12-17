@@ -317,8 +317,6 @@ def build_report(base):
     # ---- 扩展策略（声明 vs 生效）----
     _report_extension_line(base, out)
 
-    # ---- fork 上下文构成（决策 24 的 summary 模式；非该模式不打印）----
-    _report_context_line(base, out)
 
     # ---- 终止原因（只报事实与计数）----
     _report_termination(base, agents, out)
@@ -484,12 +482,12 @@ def _parse_wake_windows(base, agent):
 
 
 def _agent_event_roles(base, agent):
-    """该 agent 本轮（边界之后）的事件流：[(epoch, role)]——顺序读取，fail-open。"""
+    """该 agent 的事件流：[(epoch, role)]——顺序读取，fail-open。"""
     fp = _agent_session_file(base, agent)
     if not fp:
         return []
     out = []
-    for ev in meeting_fs.iter_after_boundary(fp):
+    for ev in _iter_session_events(fp):
         m = ev.get("message") or {}
         role, ts = m.get("role"), ev.get("timestamp")
         if not role or not ts:
@@ -653,76 +651,6 @@ def _report_termination(base, agents, out):
                f" / stall 接管行 {stalls}")
 
 
-def _report_context_line(base, out):
-    """fork 上下文构成（决策 24；**对所有模式生效**——A4）。
-
-    为什么要这一行：本项目**没有质量判据**，事后唯一能核的是**结构事实**——
-    背景有多大、由什么构成、多少历史进了摘要 / 被丢弃、那次摘要真实请求多大。
-    取数（两处，各有单一来源）：
-      · `<base>/<COMPACT_BASE_STATS>`（setup 生成时的记账，fail-open）——摘要侧；
-      · fork 源 header（`protocol.forkSource` → `read_fork_stats`，O(1) 读首行）
-        ——背景基础文本的 est（`forkBaseTokensEst`，**四模式统一写**）。
-    口径纪律（A2/A8）：**背景 = 摘要 est ＋ 窗口 est**，两项**各自标口径、读数处
-    相加**（不新增"第四口径"字段、不预计算总数——实时 est 会随 agent 运行增长，
-    写下来即过期）；`est` 一律是字符/3 粗估，**不是**成本口径，与 pi 的 usage 不可混算。
-    """
-    proto = meeting_fs.read_protocol(meeting_fs.bare_of_base(base))
-    mode = proto.get("forkMode") or meeting_fs.DEFAULT_FORK_MODE
-    # 背景基础文本（四模式统一；读不到就省略该段，不编数）
-    bg = None
-    fsrc = proto.get("forkSource")
-    if fsrc:
-        fstats = meeting_fs.read_fork_stats(fsrc)
-        bg = fstats.get("est")
-        dropped = fstats.get("dropped")
-    else:
-        dropped = None
-    parts = []
-    if mode == "summary":
-        parts.append("上下文：定向摘要")
-        try:
-            with open(os.path.join(base, meeting_fs.COMPACT_BASE_STATS),
-                      encoding="utf-8") as f:
-                st = json.load(f)
-        except (OSError, ValueError):
-            out.append("上下文：定向摘要 ｜ 记账不可读"
-                       f"（{meeting_fs.COMPACT_BASE_STATS} 缺失/损坏）→ n/a")
-            return
-        summ = st.get("summary_est", "n/a")
-        if bg is not None:
-            parts.append(f"背景 = 摘要 est≈{summ} + 窗口 est≈{bg}"
-                         "（各自字符/3、不含对方）")
-        else:
-            parts.append(f"背景 = 摘要 est≈{summ} + 窗口 est n/a")
-        parts.append(f"被摘要覆盖 {st.get('dropped_entries', 'n/a')} 条")
-        if st.get("input_dropped"):
-            src = (f"（源可见 est≈{st['source_est']}）"
-                   if st.get("source_est") is not None else "")
-            parts.append(f"限幅丢弃 {st['input_dropped']} 条{src}")
-        if st.get("front_tokens") is not None and st.get("keep_tail") is not None:
-            # A1：真限幅 = 前部 + 尾部（此前只印前部，读者会低估上限）
-            parts.append(f"限幅目标 前部 {st['front_tokens']} + 尾部 {st['keep_tail']}"
-                         f" = {st['front_tokens'] + st['keep_tail']}")
-        u = st.get("usage") or {}
-        req = (u.get("input") or 0) + (u.get("cacheRead") or 0)
-        if req:
-            parts.append(f"实际请求 {req} tokens"
-                         + (f"（输出 {u['output']}，含推理 {u.get('reasoning', 0)}）"
-                            if u.get("output") is not None else ""))
-        if st.get("wall_sec") is not None:
-            parts.append(f"生成 {st['wall_sec']}s")          # A5
-        parts.append(f"摘要模型 {st.get('model') or '(默认)'}")
-    else:
-        label = {"budget": "预算裁剪", "compaction": "按 compaction 边界",
-                 "full": "全量"}.get(mode, mode)
-        parts.append(f"上下文：{label}")
-        if bg is not None:
-            parts.append(f"背景 est≈{bg}（字符/3，不含摘要文本）")
-        if dropped is not None:
-            parts.append(f"丢弃 {dropped} 条")
-    out.append(" ｜ ".join(parts))
-
-
 def _report_extension_line(base, out):
     """扩展策略：**声明 vs 生效**（+ 降级原因）——与"档位：声明 max ｜ 生效 max"同型。
 
@@ -822,7 +750,7 @@ def _report_session_metrics(base, agent):
     每个后面直接跟 assistant；首响 Δ 与非首响同量级，无分钟级样本）。
     **不做"首响不计时"**：那是基于错误归因的排除——当时以为 e2e19 的
     "Δ 合计 33m09s > 进程跨度 13m09s"来自跨唤醒空闲，实际根因是边界子串
-    误判（`iter_after_boundary` 把历史条目算进本轮；修好后 ΣΔ ≤ 墙钟成立），
+    误判（历史条目算进本轮），
     排除掉的是真数据里常最贵的那条。
     error 类单列（usage 全零）——不并入也不丢弃：否则 provider 抖动会被算成
     "生成变慢"（e2e14 评审）。
@@ -831,16 +759,13 @@ def _report_session_metrics(base, agent):
     fp = _agent_session_file(base, agent)
     if not fp:
         return {}
-    # **只统计边界之后的条目**（本轮运行事实）——fork 携带的历史条目里也
-    # 有大量 assistant+usage，全文件统计会把主 pi 的历史算成本次分析的
-    # 消耗（2026-09-11 实测：717 条 fork 历史被算成"本轮 367 次响应 /
-    # input 1.2M"）。边界由 append_handoff_turns 写入（显式登记，非推断）。
+    # 决策 26：session 是从零新建的（只含本场内容）——全文件即本轮。
     r = {"responses": 0,
          "usage": {"input": 0, "cacheRead": 0, "output": 0,
                    "reasoning": None},
          "stop": {}}
     prev_ts = None
-    for ev in meeting_fs.iter_after_boundary(fp):
+    for ev in _iter_session_events(fp):
         m = ev.get("message") or {}
         if m.get("role") != "assistant":
             prev_ts = ev.get("timestamp") or prev_ts
@@ -880,8 +805,29 @@ def _delta_seconds(prev_iso, cur_iso):
     return d if d >= 0 else None
 
 
+def _iter_session_events(session_file):
+    """迭代 session 文件的全部事件（JSONL，fail-open：坏行跳过）。
+
+    决策 26 后 agent session 是**新建的**（只有本场内容）——不再需要
+    「边界条目之后」的过滤（边界随 handoff 一起删了）。
+    """
+    try:
+        with open(session_file, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
+    except OSError:
+        return
+
+
 def _agent_session_file(base, agent):
-    """该 agent 的 fork 源 session 文件路径（找不到 → ""）。"""
+    """该 agent 的 session 文件路径（按 sid 在 pi-sessions/ 里找；找不到 → ""）。
+
+    决策 26：session 由 pi 自己创建（`--session-id`），文件名格式归 pi——
+    不猜文件名，按 sid 子串匹配（pi 的命名含 session id）。
+    """
     try:
         with open(os.path.join(base, f"status-{agent}.json")) as f:
             sid = json.load(f).get("sessionID") or ""
@@ -889,15 +835,20 @@ def _agent_session_file(base, agent):
         sid = ""
     if not sid:
         return ""
-    fp = os.path.join(base, "pi-sessions", f"fork-src-{sid}.jsonl")
-    return fp if os.path.isfile(fp) else ""
+    rdir = os.path.join(base, "pi-sessions")
+    hits = []
+    if os.path.isdir(rdir):
+        for root, _dirs, files in os.walk(rdir):
+            for fn in files:
+                if sid in fn and fn.endswith(".jsonl"):
+                    hits.append(os.path.join(root, fn))
+    return hits[0] if hits else ""
 
 
 def _report_session_levels(base, agent):
-    """该 agent 本轮**生效的 thinking 档位**（去重、保序）——session 侧的家。
+    """该 agent **生效的 thinking 档位**（去重、保序）——session 侧的家。
 
-    pi 在会话缺 `thinking_level_change` 条目时写入它（每次打开会话至多一次），
-    且位于我们的边界之后——所以边界过滤后读到的就是"本场生效值"。
+    pi 在会话缺 `thinking_level_change` 条目时写入它（每次打开会话至多一次）；
     **本仓只读，不复刻 pi 的解析链**（`modelThinkingLevels` →
     `defaultThinkingLevel` 是 pi 的配置，复刻 = 两处实现/必漂移）。
     """
@@ -905,7 +856,7 @@ def _report_session_levels(base, agent):
     if not fp:
         return []
     out = []
-    for ev in meeting_fs.iter_after_boundary(fp):
+    for ev in _iter_session_events(fp):
         if ev.get("type") == "thinking_level_change":
             lv = ev.get("thinkingLevel")
             if lv and lv not in out:

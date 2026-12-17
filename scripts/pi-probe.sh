@@ -19,7 +19,7 @@
 #    第二批实验"。
 #
 # 另外它把新建的 session 登记进 `~/.pi/pi-multi-viewers-test-sessions.log`
-# （与 build_bootstrap 同一份），使 check-residue 能判定归属（否则白名单 cwd
+# （与 check-residue.sh 同一份），使 check-residue 能判定归属（否则白名单 cwd
 # 下的探针 session 完全不可见）。
 #
 # 用法:

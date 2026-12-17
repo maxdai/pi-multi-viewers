@@ -1,87 +1,58 @@
 # pi-multi-viewers 设计文档
 
-多视角协同分析：把主 pi session **fork** 成 N 个视角 agent，各带一份视角
-任务书，在 meeting 协议下自由交锋（**不做强制收敛**）。**过程本身即产物**——
-主 pi 一次读回整个过程（transcript）自行判断/总结（决策 25）。
+多视角协同分析：为 N 个视角各起一个 agent（**各自新建独立会话**，决策 26），
+各带一份视角任务书，在 meeting 协议下自由交锋（**不做强制收敛**）。
+**过程本身即产物**——主 pi 一次读回整个过程（transcript）自行判断/总结（决策 25）。
 
 与 [pi-agents-helper](https://github.com/maxdai/pi-agents-helper) 平行演化，
 共享 meeting 协议核心（`meeting_core` / `meeting_fs` / `meeting_engine`），
-差异集中在**初始化层**（fork 源生成 + 视角注入 + cwd）。协议行为定义
+差异集中在**初始化层**（独立新会话 + 视角注入 + cwd）。协议行为定义
 （信息层/流程层分离、配额语义、状态机推演）见上游设计文档
 `../pi-agents-helper/docs/pi-helper-design.md`，对本项目同样有效。
 
 ---
 
-## 一、fork 源：三种模式
+## 一、上下文：每个视角新建独立会话（决策 26）
 
-首唤不用 `pi --fork`（全量拷贝、且无法在尾部注入切换叙事），而是由本地
-循环**生成 fork 源文件**（`meeting_fs.build_fork_source`），再用
-`pi --session <fork 源> --name <分析名>-<视角名>` 打开。
+每个视角 agent **从零新建自己的 session**：
 
-> 本机制建立在 pi 的 **session jsonl 文件**上——那是一处**外部契约**，
-> 依赖清单与迁移触发条件见 **§六**。
+```
+pi --mode json --session-id <预生成 uuid> --name <分析名>-<视角名> \
+   --session-dir <base>/pi-sessions   # 首唤；pi 文档：该 id 不存在则创建
+pi --mode json --session-id <sid> --session-dir <base>/pi-sessions   # 续接（不带 --name）
+```
 
-> **下列产物数字的锚**（口径要求见 §二）：产物侧，2026-09-10，本仓库
-> 主 session（≈6.8k 条 / 15MB）。**条数/MB 随主会话增长漂移**（每次跑值
-> 不同），故本节数字只作量级示意；消费侧数字（tokens）一律带唤醒序号。
+**不继承主 pi 的对话历史**（动机与取舍见决策 26）。
 
-| 模式 | 做法 | 产物量级（锚见上） | 适用 |
-|---|---|---|---|
-| `budget` | 从 compaction 边界起 + 折叠（丢 thinking、旧工具输出换省略标记、长参数截断）+ 按预算从尾部保留，更早的丢弃并写「上下文说明」preface | ≈0.8k 条 / ≈0.9 MB；`est` 以**预算为上界**（preface 计入、边界回扩可
-略上浮——精确式见 §二），丢弃数记在 `forkSourceDropped` | 长会话**唯一可行** |
-| `compaction` | 从最后 compaction 的 `firstKeptEntryId` 起，内容原样（不折叠） | ≈2.9k 条 / ≈5.7 MB | 中小会话（零信息损失） |
-| `full` | 全部条目（源会话的**忠实拷贝**，含其 compaction 条目与可见性
-边界——我们不做窗口构造、不改写历史） | ≈6.8k 条 / ≈15 MB | 小会话 / 验证 |
+**每个 agent 的上下文 = 三层**：
 
-**replay 可见性（实测，2026-09-10）**：pi 的 replay 取"路径上最后一个
-compaction 的 `firstKeptEntryId` 起 + 其后的条目"——窗口内含 compaction
-时，锚点之前的条目（含我们的 preface）会被静默丢弃。因此 budget 模式
-**移除窗口内全部 compaction 并桥接 parentId**（不变量 I4）；compaction
-模式的锚点由构造保证在产物内；full 模式是忠实拷贝，可见性同源会话。
-**同理**（2026-10-03 修）：剔除旧会话的 `thinking_level_change` 也必须
-**桥接其子条目的 parentId**——pi 的上下文构建从 leaf 沿 parentId 上溯、
-遇缺失父节点**静默停止**，只过滤不修链 ⇒ 断点之前的全部条目对模型不可见
-（实测可达 65/13454 条）。**删除类操作必配桥接**是本项目的一条硬纪律。
+1. **system prompt**：视角任务书 + 讨论协议（`--append-system-prompt` ×2；协议含
+   主题 `{TOPIC}`、participants、background、question.md 的**绝对路径**）
+2. **主项目文件**（cwd = `protocol.json.projectCwd`——它与主项目唯一的连接）
+3. **它自己的历次发言**（该 session 累积；其它视角的观点经消息文件读取）
 
-无 compaction 的源（如引导 session）：`compaction` 全量兜底（标记 `full`），
-`budget` 仍跑折叠与统计（干净源下几乎无操作）。
+**必要背景写进 spec 的 `background.md` / `question.md`**——不会再从主 pi 对话
+自动带入（这是决策 26 的显式代价）。
 
-### 为什么需要 budget（容量事实，2026-09-10 实测）
-
-- fork 携带的是 session **原始条目**；主 pi 实际发送的上下文由压缩层在
-  **渲染时**生成（不在条目里）——同一 session：原始条目文本 ≈930k tokens
-  （消息预算侧，2026-09-10），而主 pi 每次请求 ≈185k–237k tokens
-  （唤醒序号不适用；随主会话增长）。
-- 模型窗口 1M，每次请求含 384k completion 预留 → 消息预算 ≈664k tokens。
-- 实测：`full` 首请求（唤醒 1）1,303,280 tokens、`compaction` 934,630
-  tokens → 均被 provider 400 拒绝；`pi --fork` 原生命令同样超窗（731,331）。
-- `budget` 首唤（唤醒 1 首请求）≈132k tokens → 讨论完整收敛
-  （3 视角 / 15–19 分钟；两次 e2e 实测）。
+**历史（已删除的 fork 源方案，决策 24 及之前）**：曾由本地生成 fork 源文件
+（`budget`/`compaction`/`summary`/`full` 四模式 + 切换叙事 handoff + 边界条目
+`mv.analysis-start`），依据与实测数字保留在决策 24（标注“决策 26 前”）。
+相关外部依赖见 §六（决策 26 后已大幅缩小）。
 
 ---
 
-## 二、规模口径（单一事实源；README、AGENTS.md、本文件 §一 三处均引本节）
+## 二、规模口径（单一事实源；fork 源基线部分为决策 26 前历史）
 
-1. **产物侧指纹**（header 自描述，`meeting_fs.read_fork_stats` 单点解析）：
-   - `forkSourceTokensEst`：同一基准构建的确定性结果（三 agent 恒同值）
-     ——用于校验"产物是否同源 / 裁剪是否符合预期"，**不预测请求规模**；
-     字符数 / 3 估算，字段名带 `Est` 即为提醒。**以预算为上界**（非"钉住
-     值"）：`est ≤ max(预算, est(末条)) + Σ est(回扩条目) + est(preface)`；
-     工程余量 ~53 万 tokens（消息预算 664k 量级），无需为此加保护。
-   - `forkSourceDropped`：**双口径合计** = 预算裁剪丢弃数 + 结构规范化移除数
-     （移除窗口内 compaction 条目——见 §一 与不变量 I5）；**仅 `budget`
-     模式写该字段**（compaction/full 不做预算裁剪，header 无此键——读者
-     勿以为三模式皆有）。日志与验收用（丢弃数为 0 而规模远超预算 = 异常
-     信号）。产物须闭合：源保留区条目数 = 产物非 preface 条目数 +
-     `forkSourceDropped`。
+1. **（历史）产物侧指纹** `forkSourceTokensEst` / `forkSourceDropped` 随决策 26
+   删除（`meeting_fs.read_fork_stats` 已移除）。
 2. **消费侧规模（验收/成本基准）**：**唤醒 1 的第一次请求** `input +
    cacheRead`（含系统提示与工具定义）。引用必须带唤醒序号，否则数字不可比。
 3. **校准比（est → 真实）**：唤醒 1 ≈ **1.66×**（e2e10 三点独立样本：
    1.656 / 1.657 / 1.659，±0.2%）；唤醒中后期至 ~2.7×——**不得固化为
    2.0×**（不同测点值不同）。
-4. **预算只约束"基线"**：`budget` 管的是 fork 源；**运行规模随该 agent 会话
-   累积增长**（实测 w1 132k → w5 192–207k；满程外推 290–350k，标注为外推）。
-   容量估算不得用 "est × agent 数 × 轮数"。
+4. **基线已不存在**（决策 26）：会话从零开始（首唤 ≈ 视角 + 协议 + prompt，
+   几 k est），随后**随该 agent 自己发言累积增长**（旧 fork 实测参考：w1 132k
+   → w5 192–207k）。容量估算不得用 "est × agent 数 × 轮数"。
 5. **预计值不得用作验收口径**：日志中的派生数字只是可读性便利。
 
 ### 观测面契约（可观测性）
@@ -106,7 +77,7 @@ compaction 的 `firstKeptEntryId` 起 + 其后的条目"——窗口内含 compa
 | `loop-<agent>.log` | loop + engine（stdout 重定向） | `[YYYY-MM-DDTHH:MM:SS.mmm] <agent>: <msg>` | 人（grep/肉眼）+ `--report`（**仅登记字段**） | **否** | O(1) 捕获 |
 | `wake-logs/<agent>-<epoch>.txt` | loop | `CMD: <shlex.quote 单行>` | 人（排错第一手段） | 否 | O(prompt) |
 | `status-<agent>.json` | loop | `{"sessionID": ...}` | 流程（崩溃恢复） | 是（恢复用） | O(1) |
-| `pi-sessions/fork-src-*.jsonl` | pi | 文档化 session schema（`usage`/`stopReason`/`timestamp`/`thinkingLevel`） | fork 构建 + `--report` | 否（报告用） | O(MB) 全量 → **禁轮询** |
+| `pi-sessions/<session>.jsonl`（决策 26：pi 新建，按 sid 匹配文件名） | pi | 文档化 session schema（`usage`/`stopReason`/`timestamp`/`thinkingLevel`） | `--report` | 否（报告用） | O(MB) 全量 → **禁轮询** |
 | `<base>-transcript.md`（cleanup 落盘） | 脚本（零 LLM，从 bare 导出，决策 25） | 头部（主题/参与人）+ 索引 + 逐条消息 | 主 pi / 人 | 否（内容产物） | O(transcript) |
 | `--report`（视图） | observability | 文本行（`--cleanup` 另落盘 `<base>-report.txt`） | 人（**三个出口**，见下） | **否**（不得升级为验收 gate） | 冷路径一次性 —— **O(session 大小)**：每 agent 读整个 fork-src jsonl（实测 3 × 789KB ≈ 2.4MB/次、50–150ms/次，×3 出口 <0.3s/次分析），**不得进入任何轮询路径**（e2e16 评审量化） |
 
@@ -126,19 +97,9 @@ compaction 的 `firstKeptEntryId` 起 + 其后的条目"——窗口内含 compa
 | `终止` 行 | 分类 + 原料计数 | `终止：全员退场 / 配额耗尽 / stall 接管`（3 类；决策 25 删「共识（RR 全体 pass）」）＋原料计数（freezing N / stall 接管行 N）；分类判据只有事实（bare 的 type 计数 + loop log 的"超时兜底/接管"字样）——**不做评分** |
 | `唤醒构成` 表 | 每次唤醒一行 + 每 agent 合计 | 四端点（spawn / 首事件 / 末事件 / exit）+ 往返数 + `Δ助手` + `Δ工具` + retry + 本唤醒内的 commit；合计给 `跨度 = 启动前 + 事件内 + 收尾` 与平均/往返/retry（e2e23 分析产出，见下） |
 | `跨度` 段 | 两个直标量各一行（`Σ进程跨度` / `墙钟跨度`）+ 派生量（`并行度`） | 两量*
-| `上下文` 行 | **所有 fork 模式都打**（`budget`/`summary`/`compaction`/`full`） | 摘要侧读 `<base>/context-base.json`；背景侧读 fork 源 header（`read_fork_stats`，O(1)） |
 
-**`上下文` 行的字段契约（A8，2026-10-09 定稿）**——fork 源 header 的两个键：
-
-| 键 | 写入点（唯一） | 口径四件事 | 读侧 |
-|---|---|---|---|
-| `forkBaseTokensEst` | `meeting_fs.build_fork_source`（四种模式**统一写**） | ① 字符/3 粗估 ②**不含摘要文本**（`_entry_text(compaction)=''`）③ 时点 = 构建时 ④ **不是成本口径** | `read_fork_stats`（唯一读点；旧名回退**只一行**，不做迁移/双写） |
-| `forkBaseDroppedEntries` | 同上（**仅** `budget`） | 预算丢弃数 + 规范化移除数（单位在键名里） | 同上 |
-
-**纪律**：背景 = **摘要 est ＋ 窗口 est**，两项各自标口径、**读数处相加**——
-不预计算总数、不新增"第四口径"字段（fork 源文件的实时 est 会随 agent 运行增长，
-写下来即过期）。真实用量另立一路：**per-wake `usage`**（pi 原生，来自已缓冲的
-`--mode json` 事件流，缺失写 `n/a` 不写 0），**与 est 不可混算**。*各自命名、不可互替**；**0 是合法值**（判缺失一律 `is None`——与「缺席≠0」是同一纪律的两面）；派生量的**算式永远打印**（n/a 时也打）——2026-09-27 复盘审计产出（外部引用曾把两个 span 混算：Σ1538s÷751s=2.05 vs ÷636s=2.42）；全部派生自「进程」段的登记字段与 bare 的 commit 时间，不新增度量 |
+（`上下文` 行与 `forkBaseTokensEst` / `forkBaseDroppedEntries` 字段契约随决策 26
+删除——agent 会话是新建的，没有 fork 基线构成可报。）
 
 **`唤醒构成` 表的精度契约**（e2e23 多视角分析定稿）：**可推导** = 分段 Δ、
 按 role 拆分、计数、retry、终止原因、区间重叠、离群 top-N；**不承诺** =
@@ -166,15 +127,11 @@ compaction 的 `firstKeptEntryId` 起 + 其后的条目"——窗口内含 compa
 `--view --since`（主 pi 增量轮询通道）**不附报告**——它面向 LLM，
 输出进 context，报告对模型无用且占 token。
 
-### 本轮边界（`mv.analysis-start`）
+### 本轮边界（已随决策 26 删除）
 
-fork 源尾部在切换叙事之后追加一条 `custom_message` 边界条目（`meeting_fs.
-BOUNDARY_TYPE`）——**显式登记"历史（fork 携带）/ 本轮"的分界**。
-
-为什么必须显式：`--report` 的 LLM 段要统计**本次分析**的 usage，而 session
-文件里同时含 fork 携带的历史条目（也有 assistant + usage）。按条数/时间戳
-推断都会漂移（切换叙事改措辞、时钟精度）。2026-09-11 实测：不带边界时报告
-把 717 条 fork 历史算成"本轮 367 次响应 / input 1.2M / cacheRead 136.6M"。
+曾用 `custom_message` 边界条目（`mv.analysis-start`）把 fork 携带的历史与本轮
+分开。决策 26 后每个 agent 的 session 是**新建的**（只含本场内容）→ 边界条目与
+`iter_after_boundary` 一并删除；`observability` 直接读全文件（`_iter_session_events`）。
 
 **viewer 进度行（两样观测面）**：`--follow` 每轮在【状态】之外打印
 【进度】行——`meeting <消耗>/<上限> · … ｜ freezing <已冻结>/<总数>（名单）`
@@ -187,10 +144,6 @@ BOUNDARY_TYPE`）——**显式登记"历史（fork 携带）/ 本轮"的分界*
 **报告的打印位置**：`--report`（手动，任意时刻）+ `--cleanup` 前（自动，
 删目录前最后一次可读——目录删后 `--report` 不可用）。cleanup 层对报告
 fail-open（报告失败不阻断清理，且**打印**失败原因不静默）。报告随 `--cleanup` **落盘**一份到 `<base>-report.txt`（与 `-result.md` 同级）——原先只在终端出现一次，目录删掉后无法复查（复盘时长口径时踩到，用户 2026-09-25 定）。
-
-消费规则：`meeting_fs.iter_after_boundary` 只产出边界之后的条目；**未找到
-边界（老产物/手工 session）→ 返回空、按 n/a 处理，不得退回全文扫描**
-（那正是修掉的口径错误）。pi 对 `custom_message` 条目的容忍已冒烟验证。
 
 ### 登记字段（无家就地捕获）
 
@@ -222,6 +175,8 @@ fail-open（报告失败不阻断清理，且**打印**失败原因不静默）�
 日志不 JSON 化（主消费者是人）、报告不自动落固定位（视图不占“家”；**例外**：cleanup 删目录前打印并落盘一份快照 `<base>-report.txt`，见观测面契约）。
 
 ## 数字的归宿（一个数字只留一个"家"）
+
+（fork 源相关数字为决策 26 前历史；现行无 fork 基线。）
 
 | 类型 | 例 | 去处 |
 |---|---|---|
@@ -261,14 +216,10 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
 
 ### 已定（关键项）
 
-1. **fork-only**：唯一模式；缺 fork 源 = 三层 fail-fast，无静默退化。
-2. **fork 源由本地生成**（不用 `pi --fork`）：可在尾部注入切换叙事，
-   且形态可控（模式/统计自描述）。
-3. **切换叙事**：fork 源尾部注入 2 对对话（"停止旧任务" → assistant 询问
-   → 新任务说明 → assistant 确认）——用最后一段对话切断历史叙事惯性。
-   主题取自 `protocol.json.topic`（**不**二次解析 question.md）。
-4. **有界模式才是默认**（2026-10-09 起 = `summary`：远端摘要 + 近端原始窗口；`budget`
-   为纯预算裁剪、`compaction`/`full` 只适合中小会话——长会话实测 335k / 5.8M est 会超窗）。
+1. **[已被决策 26 取代]** **fork-only**：唯一模式；缺 fork 源 = 三层 fail-fast。
+2. **[已被决策 26 取代]** **fork 源由本地生成**（不用 `pi --fork`）。
+3. **[已被决策 26 取代]** **切换叙事**：fork 源尾部注入 2 对对话。
+4. **[已被决策 26 取代]** **有界模式才是默认**（`summary`/`budget`/`compaction`/`full`）。
 5. **模型引用按契约拼接**（provider + id 两字段，无条件拼接）——不按值的
    形状猜（形状启发式会把 provider 丢掉，静默解析到同名模型）。
 6. **viewers/ 稳定视角资产**：`--prepare` 快照进 `spec/agents/`（可按场改），
@@ -394,7 +345,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
        （= 继承）。相邻两行同词反义会让读者必错，且别名不增加表达力
        （空已是缺省）；写了 `default` 就按原值透传（可见失败）。
        档位默认值单一声明点 = `meeting_fs.DEFAULT_THINKING`。
-    3. **fork 源不携带旧会话的 `thinking_level_change`**——本场档位由 CLI
+    3. **【决策 26 前 fork 源行为】不携带旧会话的 `thinking_level_change`**——本场档位由 CLI
        显式传入（恒非空），旧条目既不是本场生效值、又会让 pi **跳过**写
        自己的档位条目（`if (!hasThinkingEntry) append`）→ session 里没有
        "本场生效档位"这个事实。剔除后 pi 在边界之后补写，报告才能并列
@@ -468,7 +419,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
          条件项），不判定、不评级、不进 `--report`；影响面（谁读 XDG）写成
          **快照 + 重核动作**而非不变量。
     4. **（e2e20 评审批修正，撤回两处错误）**：
-       - **边界判定改按字段**（`meeting_fs.iter_after_boundary`）：此前用子串
+       - **【决策 26 起随 fork 源/边界条目删除，以下为历史】边界判定改按字段**（`meeting_fs.iter_after_boundary`）：此前用子串
          `BOUNDARY_TYPE in line` → 主 session 历史里含该字面量的普通条目
          （引用它的 fixture 文本等）被当成边界 → **其后全部历史算进"本轮"**，
          报告 LLM 段虚高 ~4 倍（实测：误判起点早 490 行；assistant 310→66、
@@ -533,9 +484,9 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     | `all` | 不加任何 `--no-*` | pi 默认发现（A/B 与显式 opt-in）|
 
     **`mc-tools` 档 = 默认档**（2026-09-14 加并定为默认，用户裁定"提供 ctx_search
-    是必要的 background 补充”）：**fork 本身是主背景通道**（agent 继承主会话的开发
-    上下文），覆盖面受 ① fork 源内容 ② `budget` 裁剪比例限制；`ctx_search` 是它的
-    **兜底**（按需检索记忆/文档/历史）。MC 的
+    是必要的 background 补充”）。**决策 26 后 agents 是新建会话**（不继承主 pi 历史）
+    ⇒ `ctx_search` 从"兜底"上升为主体检索通道之一（与项目文件并列）；协议模板的
+    检索指引仍只在工具真到位时出现（唯一实现 `spec_gen.gen_agents_md`）。MC 的
     **两份入口的结构句与检测覆盖面（2026-09-27 复盘审计订正；2026-09-30 第二份改为内置）**：
     - **MC 的 `subagent-entry.js`**（MC 自己给"搜索类子代理"用的入口）= **工具注册 +
       两个生命周期钩子**（`session_start` 开 DB / `session_shutdown` 关 DB），**没有**
@@ -662,7 +613,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
       保持"零插桩事后推导"）。代价：常态 **+2.7–2.8s**（n=3；复测 4.6s），最坏 +T（我们侧
       超时，T ≤ 10s）。取值三态 **ok / 异常（点名 server）/ 未验证**，**禁写"不可用"**（我们只知
       "此刻不可达"）。护栏：超时 + fail-open、可注入（默认单测不得真连远端）、采样须以
-      **cwd = fork_cwd** 启动（项目级 `.pi/mcp.json` + trust 会改变 agents 所见，别把近似当事实）、
+      **cwd = projectCwd** 启动（项目级 `.pi/mcp.json` + trust 会改变 agents 所见，别把近似当事实）、
       文档写明只覆盖**持续性**失效（不覆盖"启动正常、中途断"）。**两条已证伪的错路**：成功路径
       stderr（notify 是 no-op）与 session 文件（工具集不上盘）——别再捡。
     - **exposure 的成本与口径**：`direct` 时代实测 **+1,025 tok/请求**（差值口径；n=2；配置 =
@@ -763,11 +714,10 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     |---|---|---|---|
     | `setEditorText` 预填 | 仅 TUI | 0 | TUI 便利（能直接回车跑） |
     | `notify` | 全模式 | 0 | 即时反馈（pi-web 关掉弹窗即消失） |
-    | `pi.sendMessage`（custom_message） | 全模式 | ~百 token（主 session）+ 随 fork 进每场分析 | 持久留痕（pi-web 渲染为折叠块、需点击；起 0.5.19 实时出现） |
+    | `pi.sendMessage`（custom_message） | 全模式 | ~百 token（主 session） | 持久留痕（pi-web 渲染为折叠块、需点击；起 0.5.19 实时出现） |
     | `ctx.ui.setWidget` | 全模式 | 0（纯 UI） | 运行期常驻可见（一眼看到、不需点击） |
-    三条注记：① `sendMessage` 的 custom_message **会随 fork 进每场分析各视角的上下文**
-    （fork 源在首唤由主 session 条目构建，不做类型过滤）——~2 行/场，有界；不为它加
-    过滤（那会让构造层获得扩展类型知识，跨层耦合换几行噪音，不配）。② widget 是
+    三条注记：① **决策 26 后** custom_message 只留在主 session（各视角是新建会话，
+    不继承它）——此前"随 fork 进每场分析上下文（~2 行/场）"的注记已作废。② widget 是
     **运行期**状态（fire-and-forget UI，非会话条目；reload/重启后不恢复——持久记录靠
     custom_message）。③ 零上下文留痕档确实存在（`pi.appendEntry` + `registerEntryRenderer`，
     明确不进 LLM 上下文），但其渲染器是 TUI 组件、pi-web 无渲染路径 ⇒
@@ -775,7 +725,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
 
 **协议：message 的表述准确性要求（2026-10-27 用户定）**
 
-各视角的上下文不同（fork 源 + 视角任务书）⇒ **词汇不共享**：自造的缩写/代号/隐喻会让
+各视角的上下文不同（各自的视角任务书与会话）⇒ **词汇不共享**：自造的缩写/代号/隐喻会让
 别的视角"看着像懂了"。协议模板的「message 质量」因此增加一条「**用彼此能对上的词**」：
 自造词**首次出现就地给一句定义**、指代具体到可检索物（`作者/序号` / `文件:行` / 函数名）、
 判据 = **只读你这条消息能否准确复述你的意思**（要靠猜就改写；为讲清可多一句定义，
@@ -845,24 +795,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
 | **改写锚点**（把被裁掉/被移除的 compaction 的 `firstKeptEntryId` 批量改写为窗口内条目） | 语义上伪造历史字段（锚点是 pi 写的记录，不是我们的）；且中间锚仍会悬空——**已撤回**（其测量 0.07ms/0.27ms、est 恒等**不并入成稿**） | 出现必须让所有历史锚都可解析的消费者时 | `meeting_fs` compaction/budget 边界 |
 | **保留 `_join_model_ref` 幂等特判** | 与"不得按形状猜"自相矛盾；对"`<provider>/` 开头"的命名空间 id 会少拼 provider（同类误判仍在） | 出现按契约必须传完整 ref 的来源时 | `start_discussion._join_model_ref` |
 
-### 结构拆分的触发条件（当前不拆）
-
-`meeting_fs` 的 fork 源区块现为一个章节，实际包含 11 个函数：
-`read_fork_stats` / `_est_tokens` / `_entry_text` / `_shrink_value` /
-`_fold_entry` / `_budget_entries` / `build_fork_source` /
-`append_handoff_turns`，以及同章的引导/回流三函数 `_registry_log` /
-`build_bootstrap`（`preserve_result_md` 随决策 25 取消；`transcript` 导出在
-`human_viewer.render_transcript` + `start_discussion._export_transcript`）。
-（列举集合须同批对照——文档"列举集合"与实际集合失配是 e2e10 评审发现的
-一类问题；完整制度见 docs/test-methodology.md。）
-满足任一条件时再拆为独立模块（或 `meeting_fork.py`）：
-
-- 引入**摘要生成**（对丢弃区做 LLM 摘要，而非只带 compaction summary）
-- 引入 **MC 增强**（读 Magic Context 的 compartments 提升旧史摘要质量）
-- **预算可配置**（模式参数化到 spec/protocol）
-
----
-
+（结构拆分的触发条件一节随决策 26 删除 fork 源函数集合；历史见 git 与决策 24。）
 
 23. **启动参数默认值走「配置文件 → spec → protocol.json」**（2026-09-27 用户定；**`max-rr` 键已随决策 25 移除**）：
     `/multi-viewers-config <键> <值>`（= `mv.sh --set-default`）改的是**默认值**，
@@ -879,7 +812,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     （含"谁都没设 → 内置默认"这条反例断言）。生效值与来源在启动时逐键打印
     （`max-meeting=20（默认值配置）`），不存在静默覆盖。
 
-24. **定向摘要 fork 模式（近端窗口 L1 + 远端定向摘要 L2）**（2026-10-08 用户提出并定）：
+24. **【已被决策 26 取代：fork 源方案整套删除】定向摘要 fork 模式（近端窗口 L1 + 远端定向摘要 L2）**（2026-10-08 用户提出并定；以下为历史记录）：
     **动机（用户观察）**：过长的 session 历史会**分散 subagent 的注意力**，导致与本轮要求有偏差的
     thinking ⇒ 要的不是"历史越多越好"，而是**适量且与主题相关**的内容。
     **判据说明（重要）**：'偏差减少'**无法测量**（本项目至今无质量判据，e2e17 已记"缺席 ≠ 0"）
@@ -991,7 +924,48 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     前置事实（`pi --mode rpc` 可对副本 work、`compact` 条目形状、`buildContextEntries` 语义）
     已在 2026-10-08 零 LLM 核实，探针现场已清理。
 
-## 四、记录项（不修；每项必带**现在就能用的观测点**）
+26. **不继承主 pi 的 session：每个视角从零新建自己的会话**（2026-11 用户定）：
+    **动因（用户）**：pmv 的目的不是替主 pi 完成任务，而是**提供参考信息**——
+    主 pi 的对话历史对视角 agent 而言是**重复信息**（决策 25 后过程即产物，不需要
+    agents 带着主 pi 的旧上下文去"干活"）。继承历史还有实测代价：陈旧数字/框架
+    偏差注入（决策 24 实测摘要把上一场数字原样带入）、长历史分散注意力（决策 24
+    的动机）、fork 源构建 30–60s + ≈$0.014/场。
+    **形态**：首唤 `pi --mode json --session-id <预生成 uuid> --name <分析名>-<视角名>
+    --session-dir <base>/pi-sessions`（pi 文档：`--session-id` → "Use the current
+    directory's existing session with the ID, creating it otherwise"）；续接同一条
+    `--session-id`（不带 `--name`）。**首唤与续接同形**（不再有 `first_wake` 分支
+    差异）。
+    **agent 上下文 = 视角任务书 + 协议（含主题 `{TOPIC}`、background、question.md
+    绝对路径）+ 主项目 cwd + 它自己的历次发言**。
+    **删净（整套移除）**：`meeting_fs` 的 fork 源生成/四模式/折叠/预算/`_bridge_parents`/
+    `_normalize_entries`/`build_summary_input`/`finalize_compaction_base`/
+    `build_bootstrap`/`append_handoff_turns`/`_registry_log`/`read_fork_stats`/
+    `iter_after_boundary`/`BOUNDARY_TYPE`/`COMPACT_BASE_*`/`FORK_MODES`/`DEFAULT_FORK_MODE`/
+    `SUMMARY_KEEP_TAIL_TOKENS`/`DEFAULT_SUMMARY_FRONT_TOKENS`；`meeting_loop` 的
+    `_prepare_fork_session`/`generate_compact_base`（RPC 整套）/`build_summary_instructions`；
+    `spec_gen.resolve_fork_source`；`start_discussion` 的 summary setup 段与 `--fork-mode`/
+    `--fork-source`/`--summary-front`；启动键 `fork-mode`/`summary-front`
+    （`STARTUP_DEFAULTS` 只剩 `max-meeting` / `stall-timeout`）；`observability` 的
+    「上下文」行与边界过滤。`protocol.json` 字段：`forkSource`/`forkCwd`/`forkMode`
+    → **`projectCwd`**（唯一保留；旧目录无它 → loop `[fatal]` 要求重建，不静默退化）。
+    `--start` **不再读 `PI_SESSION_ID`**（脚本/CI 直接可跑；`PI_SESSION_FILE` 仍用于
+    模型/档位探测）。
+    **协议模板补两处占位**（新会话没有历史可提）：`{TOPIC}`（主题正文）与
+    `{QUESTION_PATH}`（question.md 绝对路径）——写进 `AGENTS.md` 与 `agent.md`。
+    **代价（诚实）**：① agents 不再知道主 pi 刚刚在聊什么——必要背景必须写进
+    spec 的 `background.md`/`question.md`（`background.md` 从"可选边界"升为
+    "唯一人工边界入口"）；② 跨会话检索（`ctx_search`）从"多余"变成真有用（决策 20
+    的检索指引起效前提改变：模板改为「你的上下文是一个新会话」）。
+    **收益**：代码量大幅缩小（`meeting_fs` 约 1683 → 845 行）；不再读写主 session
+    JSONL（§六 的依赖面大幅缩小，上游迁 sqlite 的风险基本消失）；消除陈旧/偏差
+    注入；每场省一次摘要（30–60s）。
+    **取代**：决策 1–4（fork-only / fork 源生成 / 切换叙事 / 有界模式）、决策 24
+    （定向摘要全部）；决策 8/11/20/22 中涉及 fork 源 / 边界条目 / 上下文行的旁注
+    随之失效（保留原文作历史）。
+    **重估触发**：若实跑中 agents 因"不知道主 pi 背景"给出明显无关的产出 →
+    优先改 spec（background 模板提示），不恢复 fork。
+
+## 四、记录项（不修；每项必带**现在就能用的观测点**；fork 源相关行为为决策 26 前历史）
 
 | 项 | 实测/性质（口径） | 触发条件（观测点） |
 |---|---|---|
@@ -1026,45 +1000,46 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
 
 ---
 
-## 六、外部契约：我们对 pi session 格式的依赖（迁移清单）
+## 六、外部契约：我们对 pi 的依赖（迁移清单）
 
-fork 机制建立在 pi 的 **session jsonl 文件**上——这是**外部契约**，不是我们能单方面
-稳定的内部设计。依赖逐条列出，供上游演进时**逐条验证**（快照：2026-09-22，
-上游源码副本 `/root/research/pi`）。
+决策 26 后我们**不再读写主 session 的 JSONL**（不生成 fork 源、不改写条目）——
+对 pi session 格式的依赖缩小到三条：① `pi --session-id` 的语义（不存在则创建）；
+② agent session 文件**只读**（报告读 usage / stopReason / timestamp /
+thinking_level_change，按 sid 匹配文件名）；③ 会话目录定位（`PI_SESSION_FILE` /
+`PI_SESSION_ID`、session 目录覆盖源）。（决策 26 前的 fork 源依赖清单见 git 历史与
+决策 24 记录。）
 
 | 依赖 | 内容 |
 |---|---|
-| CLI | `--session <path>`（须接受**任意路径文件**——我们的 fork 源在分析目录里）、`--session-id`、`--session-dir`、`--name`、`--model`/`--thinking`/`--append-system-prompt`/`--print`/`--approve` |
-| 文件布局 | `~/.pi/agent/sessions/--<cwd 编码>--/<ts>_<sid>.jsonl`；编码 = 去首尾 `/`、内部 `/`→`-`（`spec_gen.pi_sessions_dir`；`PI_SESSION_FILE` 是更稳的入口） |
-| 条目 schema | 每行一个 JSON：`type`/`id`/`parentId`/`timestamp`；消息体在 `message.{role,content}`；**未知类型一律原样透传**（`_fold_entry` 默认分支） |
-| 语义（**只复刻这三处**） | ① replay 起点 = 路径上最后一个 `compaction` 的 `firstKeptEntryId`；② 可见集合 = 该锚点之后的条目（`_normalize_entries` 据此移除窗口内 compaction 并桥接 `parentId`，不变量 I4）；③ **上下文 = 从 leaf 沿 `parentId` 上溯**、遇缺失父节点**静默停止**（`buildContextEntries`/`buildSessionPath`）⇒ 删除条目必须桥接（`_bridge_parents`；2026-10-03 发现 tlc 剔除漏桥接时可达 65/13454 条） |
-| 条目类型 | `compaction`（读/移除）、`thinking_level_change`（剔除继承值，否则 pi 不写本场生效值）、`session_info.name`、`custom_message`（我们的边界条目） |
+| CLI | `--session-id <id>`（首唤/续接同形；**不存在则创建**）、`--session-dir`、`--name`、`--mode json`、`--print`、四个 `--no-*`、`-e <entry>\|builtin:<name>` |
+| 文件布局 | 默认 `~/.pi/agent/sessions/--<cwd 编码>--/<ts>_<sid>.jsonl`；我们传 `--session-dir <base>/pi-sessions` 把 session 放进分析目录（按 sid 子串匹配文件名找它） |
+| 条目 schema（**只读**） | 每行 JSON：`message.role` / `stopReason` / `usage` / `timestamp` / `thinking_level_change.thinkingLevel` |
+| 语义 | 仅剩"`--session-id` 不存在则创建"与"session 文件名含 sid"两条假设；不再复刻任何 replay/compaction 语义 |
 
 **会话目录与环境变量（2026-10-09 核对，`session-manager.ts:1906` + `main.ts:688-691`）**：
 pi 的目录 = `sessionDir ? normalizePath(sessionDir) : <agent 目录>/sessions/<cwd 编码>`；
 `sessionDir` 有三个来源：`--session-dir` flag → `PI_CODING_AGENT_SESSION_DIR` env →
 settings 的 `sessionDir`，且**覆盖值是精确目录**（不再拼 cwd 编码；pi 改用
 "session header 的 cwd 过滤"区分）。我们：认 **env** 那条（`spec_gen.pi_sessions_dir`）；
-flag 与 settings 两条是**已知边界**（进程外看不到）——命中时我们会在默认目录找，
-找不到就响亮报错（`--start` 的 fork 源解析），不会静默取错（同一目录里若还留着
-历史 session，兜底取"最近活跃"是已知残余风险）。另：`PI_SESSION_FILE`（pi 的 bash
+flag 与 settings 两条是**已知边界**（进程外看不到）——只影响模型/档位探测
+（`_detect_pi_model_thinking`；找不到时可见提示并回落默认档，不阻断分析）。
+另：`PI_SESSION_FILE`（pi 的 bash
 工具注入）与扩展注入的 `ctx.sessionManager.getSessionFile()` 是**最精确入口**——
 `current_session_file()` 首选它；无它时按 sid 匹配文件名，最后才按 **mtime 最新**
 （与 pi 的 `findMostRecentSession` 同规则；此前是字典序，已对齐）。
 
-**触碰面**（适配范围；口径 = 函数体行数，2026-09-22 摸底）：`meeting_fs` 456 行
-（真正格式耦合 ≈300：`build_fork_source` + `_normalize_entries`）· `meeting_loop` 141 ·
-`spec_gen` 66 · `observability` 33。
+**触碰面**（决策 26 后）：`observability`（只读 session 条目）·
+`spec_gen`（会话目录 / 模型探测）· `meeting_loop`（只用 CLI flag——不读 session 内容）。
 
 **触发条件**（任一出现即进入适配）：① `packages/coding-agent/docs/session-format.md`
 改写，或 CLI 默认会话落到 sqlite/repo 抽象（含 `--session-backend` 类开关）；
-② `--session <file>` 不再接受任意路径文件，或首唤报「打不开 fork 源 / 上下文为空」；
+② `--session-id` 不再"不存在则创建"，或 session 文件不再含 sid 可用于匹配；
 ③ CHANGELOG 出现 "migrate sessions" / "sqlite default" 类条目。
 
 **核对方式**（两条命令，读上游源码副本）
 ```bash
 head -3 /root/research/pi/packages/coding-agent/docs/session-format.md   # 是否仍声明 stored as JSONL
-grep -n '"--session"' /root/research/pi/packages/coding-agent/src/cli/args.ts
+grep -n '"--session-id"' /root/research/pi/packages/coding-agent/src/cli/args.ts
 ```
 
 **上游现状与结论**：`pi-agent-core` 已有 `Session`/`SessionStorage`/`SessionRepo` 抽象 +

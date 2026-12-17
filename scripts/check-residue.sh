@@ -29,14 +29,14 @@ WHITELIST=(
     "/root/.dsh"
 )
 
-# 测试引导 session 登记日志（meeting_fs.build_bootstrap 每次创建追加）：
+# 测试引导 session 登记日志（scripts/pi-probe.sh 每次运行时追加）：
 # 报告对照此日志标注归属——已登记 = 本流程测试产物（可删）；未登记 =
 # 非本流程创建（真实会话，勿删）。不靠人猜（2026-09-09 用户：建立时
 # 记录 log 才方便回查，人工确认是推卸责任）。
 REGISTRY="$HOME/.pi/pi-multi-viewers-test-sessions.log"
 is_registered() {
     # $1 = session 文件路径；按 header 的 session_id 对照登记日志
-    # （build_bootstrap 登记 id；文件路径会因 --session 续写/复制变化，
+    # （探针登记 id；文件路径会因 --session 续写/复制变化，
     # id 才是稳定标识）。登记过 = 本流程测试产物。
     local sid
     sid=$(head -1 "$1" | python3 -c "import json,sys; print(json.loads(sys.stdin.readline()).get('id',''))" 2>/dev/null)

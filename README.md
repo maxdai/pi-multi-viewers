@@ -1,6 +1,6 @@
 # pi-multi-viewers
 
-**多视角协同分析（Pi 插件，缩写 pmv）**：把当前 pi 会话 fork 成 N 个视角 agent，让它们带着你的真实上下文互相交锋——**过程本身就是产物**（各视角互审过的意见，主 pi 一次读回）。
+**多视角协同分析（Pi 插件，缩写 pmv）**：为 N 个视角各起一个 agent（**各自新建独立会话**，带着同一个项目目录与自己的视角任务书）互相交锋——**过程本身就是产物**（各视角互审过的意见，主 pi 一次读回）。
 
 ## 它想解决什么问题
 
@@ -47,40 +47,18 @@ multi-viewers 的主要尝试是**运行于主 session 的同一个 cwd 中**—
 provider 连续失败或扩展异常时可能显著更久（历史场次里出现过 55 分钟与 73 分钟）。
 它换来的不是"更快"，而是"多几个独立立场 + 一份可复查的分歧记录"。
 
-## 核心机制（2026-09-09/10 实测验证，见 docs/examples/first-experiment）
+## 核心机制
 
 | 机制 | 说明 |
 |---|---|
-| session fork | 首唤由本地循环**生成 fork 源文件**（从主 session 裁剪/折叠，见下表），再用 `pi --session <fork 源> --name <分析名>-<视角名>` 打开——agent 携带发起分析的对话上下文（不是 `pi --fork`：那是全量拷贝且无法在尾部注入切换叙事） |
-| fork 源模式 | `--fork-mode summary`（默认）/ `budget` / `compaction` / `full`，见下表 |
+| 独立新会话 | 每个视角**从零新建自己的 session**（`pi --session-id <uuid>`，不继承主 pi 的对话历史——主 pi 的历史对它是重复信息，决策 26） |
 | cwd = 主项目 | agent 进程直接读项目文件；work_dir 仅作消息交换区（绝对路径显式指定） |
 | 视角注入 | `--append-system-prompt` ×2（协议 + 视角任务书） |
-| 切换叙事 | fork 源尾部注入 2 对"停止旧任务 → 新任务说明"对话——显式切断历史叙事惯性 |
-| 上下文三层 | fork 历史（自动）+ 主项目文件（自动）+ spec background.md（人工，可选边界约定） |
+| 上下文三层 | 视角任务书 + 协议（含主题/background，**唯一人工边界入口**）+ 主项目文件 |
 
-### fork 源模式（`--fork-mode`）
-
-| 模式 | 做法 | 适用 |
-|---|---|---|
-| budget | 按预算（约 80k est，示意值——权威口径见 docs/design.md §二）+ 折叠：丢 thinking、长参数截断、旧工具输出换省略标记 → 从尾部保留 | 长会话**唯一可行**形态 |
-| compaction | 从主 session 最后一个 compaction 边界起：内容原样（不折叠） | 中小会话，零信息损失 |
-| **summary** | 用 pi 自己的摘要器在主 session 的**有界副本**上生成摘要（带与主题相关的取舍指令、**不带推理**），再走 compaction 那条切片：远端=摘要、近端=原始窗口（决策 24） | 想让 agent 少被无关历史分散注意力时；比 budget 更聚焦、且近端窗口是逐字原文 |
-
-> `summary` 的"**定向**"只覆盖 **≈53%** 的摘要字符（2026-10-09 实测）：pi 的 compaction
-> 摘要分两段——**历史段**吃我们的取舍指令，**拆分轮段**（`Turn Context (split turn)`）
-> 由 pi 自己生成、不吃指令。别把它读成"整份摘要都按我们的口径"。
-> 生成一次实测约 **30–60s / ≈$0.013**（窗口 100k est）；失败/超时（300s）会**可见地回落 budget**，
-> 不影响分析照常进行。
-| full | 全部条目 | 小会话 / 验证 |
-
-**为什么需要 budget（容量事实，2026-09-10 实测）**：fork 携带的是 session
-**原始条目**，而主 pi 实际发送的上下文是被压缩过的（压缩层不在条目里）
-——本仓库主 session 的原始条目约 930k tokens（口径：消息预算侧实测，
-2026-09-10；随主会话增长漂移），加模型 384k completion 预留即超 1M 窗口，
-provider 直接 400 拒绝（`pi --fork` 原生命令同样超窗）。budget 把基线压到
-~80k est，首唤（唤醒 1 首请求）≈132k tokens，可正常进行（e2e 实测：
-三视角约 12–35 分钟完整收敛——决定因素是**扩展策略与唤醒数**，区间与测点见
-docs/design.md §二）。
+> 决策 26 前的方案是「fork 主 session」（`--fork-mode` 四模式：summary/budget/compaction/full）——
+> 已删除。当前每个视角的上下文只有它自己的会话（历次发言）+ 上述三层。
+> **所以要给它什么背景，请写进 spec 的 `background.md` 或 `question.md`**——不会再从主 pi 的对话里自动带入。
 
 ## 安装
 
@@ -145,8 +123,7 @@ ls viewers/
 
 # 每次：生成主题骨架（视角自动来自 viewers/*.md）
 scripts/mv.sh --prepare "<主题>"              # spec = question.md(+background.md)
-scripts/mv.sh --start <spec目录>              # 启动（自动挂载主 session；默认 summary 模式）
-#  可选：--fork-mode budget|summary|compaction|full（见上表；一般不调）
+scripts/mv.sh --start <spec目录>              # 启动（每个视角新建独立会话）
 #  可选：--max-meeting 15 --stall-timeout 600
 #        （配额：建环境时固化进 protocol.json，之后不可改；meeting 配额是"每 agent"）
 #  可选：--extension-policy mc-tools|none|all（默认 mc-tools = 零扩展 + 两份只读工具入口：
@@ -170,7 +147,7 @@ scripts/mv.sh --cleanup                       # 清理：导出 transcript 与�
 scripts/mv.sh --viewers                       # 列出+校验当前项目 viewers/（只读；建视角时用）
 scripts/mv.sh --set-viewer <名字>             # 新建视角文件（正文从 stdin 读；只新建不覆盖）
 scripts/mv.sh --set-default [<键> <值>]       # 启动参数默认值（无参数=查看）
-scripts/mv.sh --set-default fork-mode budget # 例：把 fork 模式默认值改回 budget
+scripts/mv.sh --set-default max-meeting 20    # 例：把 meeting 配额默认值设为 20
 ```
 
 ## 启动参数与默认值
@@ -179,14 +156,13 @@ scripts/mv.sh --set-default fork-mode budget # 例：把 fork 模式默认值改
 
 ```
 /multi-viewers-config max-meeting 20          # 设默认值（等价 mv.sh --set-default max-meeting 20）
-/multi-viewers-config fork-mode summary       # 设 fork 模式（等价 mv.sh --set-default fork-mode summary）
+/multi-viewers-config stall-timeout 900       # 设无进展超时（秒）
 /multi-viewers-config                         # 查看当前默认值（哪些来自配置文件、哪些是内置）
 ```
 命令行等价写法（不开 pi 时用）：
 
 ```
-./scripts/mv.sh --set-default fork-mode summary   # 远端摘要 + 近端原始窗口
-./scripts/mv.sh --set-default fork-mode budget    # 纯预算裁剪（想回退时用这条）
+./scripts/mv.sh --set-default max-meeting 20   # 配额默认值
 ./scripts/mv.sh --set-default                    # 查看全部默认值（含来源）
 ```
 
@@ -196,12 +172,7 @@ scripts/mv.sh --set-default fork-mode budget # 例：把 fork 模式默认值改
 （loop 每轮只读它，中途不可改）。
 
 可设的键：`max-meeting`（meeting 阶段每 agent 发言配额，默认 15）、
-`stall-timeout`（无进展超时兜底秒数，默认 600）、
-`fork-mode`（fork 源模式：`budget`/`compaction`/`summary`/`full`，**默认 `summary`**）、
-`summary-front`（`--fork-mode summary` 时会被摘要掉的**前部**规模，默认 80000；
-单位是本文档的 token est（字符/3，实测偏保守约 1.4–2×，安全方向）。窗口 =
-它 + 尾部 20000。越大 = 更多历史被摘要覆盖、也更贵（est 100k ≈ 1 分钟）；
-越小 = 更多更早条目被丢弃，丢弃数会打印并写进报告）。
+`stall-timeout`（无进展超时兜底秒数，默认 600）。
 
 ## 视角文件写什么（`viewers/<视角名>.md`）
 
@@ -248,9 +219,9 @@ frontmatter 字段、写文件路径、独立参与者纪律。
 
 ```
 meeting_core.py     纯判定（冻结/终局/触发/聚合 + 状态机词汇常量）
-meeting_fs.py       git 层 + fork 源生成/裁剪 + 协议与产物常量
+meeting_fs.py       git 层 + 协议与产物常量 + 扩展入口解析
 meeting_engine.py   唯一状态机（meeting 阶段）
-meeting_loop.py     Pi 薄壳（fork 首唤 + --session-id 续接 + 视角注入）
+meeting_loop.py     Pi 薄壳（--session-id 新建/续接 + 视角注入）
 start_discussion.py 组合层：CLI 分发 + 环境创建/启动/清理
 spec_gen.py         spec 生成（question/骨架/viewers 快照/agent 定义 + pi 环境探测）
 observability.py    观测（check_status / --report / --wait / loop 存活）
@@ -267,7 +238,7 @@ human_viewer/sayer  human 插话通道
 ./tests/run_tests.sh --reuse  # 指纹未变跳过
 ```
 
-设计文档：`docs/design.md`（fork 源模式与规模口径、决策记录）。
+设计文档：`docs/design.md`（上下文与规模口径、决策记录）。
 开发铁律与测试方法论：`AGENTS.md` + `docs/test-methodology.md`。
 首次实验存档：`docs/examples/first-experiment/`。
 自我审阅存档：`docs/reviews/`（本机制审阅自身实现的报告原文）。

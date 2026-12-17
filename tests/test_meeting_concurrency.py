@@ -57,7 +57,8 @@ def setup_env(test_dir, agents, stall_timeout=600, max_meeting=4):
             import json
             from start_discussion import gen_protocol
             proto = gen_protocol("test", agents, max_meeting,
-                                 stall_timeout=stall_timeout)
+                                 stall_timeout=stall_timeout,
+                                 project_cwd=w)
             with open(os.path.join(w, "protocol.json"), "w") as f:
                 json.dump(proto, f)
                 f.write("\n")

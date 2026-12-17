@@ -167,7 +167,7 @@ class TestPrepare(unittest.TestCase):
             self.assertIn("human", r.stderr + r.stdout)
             self.assertIn("保留名", r.stderr + r.stdout)
 
-    def test_start_forwards_fork_mode(self):
+    def test_start_forwards_extra_args(self):
         """P0（e2e10 评审）：--start 的余参必须转发给 python——此前 wrapper
         静默丢弃（README 教的操作实际无效）。用非法值验证转发（argparse
         早失败是 python 侧行为，wrapper 不解析值）。"""
@@ -176,11 +176,11 @@ class TestPrepare(unittest.TestCase):
             os.makedirs(spec)
             with open(os.path.join(spec, "question.md"), "w") as f:
                 f.write("# 分析主题：T\n")
-            r = run_wrapper(["--start", spec, "--fork-mode", "bogus"], cwd=tmp)
+            r = run_wrapper(["--start", spec, "--max-meeting", "abc"], cwd=tmp)
             self.assertNotEqual(r.returncode, 0)
             out = r.stdout + r.stderr
-            self.assertIn("--fork-mode", out)      # 参数确实到达 python
-            self.assertIn("invalid choice", out)   # python 侧早失败
+            self.assertIn("--max-meeting", out)    # 参数确实到达 python
+            self.assertIn("invalid int value", out)  # python 侧早失败
 
     def test_prepare_no_topic(self):
         """缺主题 → 用法帮助（rc 2；断言内容，不只退出码——强度规则）。"""

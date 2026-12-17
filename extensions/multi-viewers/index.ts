@@ -21,7 +21,7 @@
  * ② `notify`——即时反馈；pi-web 上关掉弹窗即消失
  * ③ `pi.sendMessage`（custom_message）——**持久留痕**，跨重启仍在；但 pi-web 渲染为
  *    **折叠的** `multi-viewers (click to expand)`，需点击展开（pi-web 0.5.19 起**实时出现**，
- *    此前只在重载后可见）；且随 fork 进入每场分析上下文
+ *    此前只在重载后可见）；它进主 session（也会随之进入后续 agent 的上下文）
  * ④ `ctx.ui.setWidget`——**运行期常驻可见**（一眼看到、不需点击；MC 待办用的同一通道）
  */
 
@@ -64,7 +64,7 @@ export default function register(pi: any) {
       }
       const sid = ctx.sessionManager.getSessionId();
       // 精确路径（优先于"按 sid 匹配文件名"）：python 侧 current_session_file()
-      // 首选 PI_SESSION_FILE——省掉一层猜测，也让 `--fork-source` 的来源无歧义。
+      // 首选 PI_SESSION_FILE——省掉一层猜测。
       const sfile = ctx.sessionManager.getSessionFile();
       const cwd = ctx.cwd;
 
@@ -254,7 +254,7 @@ export default function register(pi: any) {
   pi.registerCommand("multi-viewers-config", {
     // 不在这里列举键与合法值：唯一事实源是 python 侧（`STARTUP_DEFAULTS` /
     // `--set-default` 的输出）——枚举过的清单会随新增键漂移（本轮就漂过一次：
-    // 加了 summary-front / fork-mode 之后这里还只写着三个配额键）。
+    // 键集曾两次滞后于 python 侧）。
     description: "查看/修改启动参数默认值（键与合法值以输出为准）",
     argumentHint: "[<键> <值>]",
     handler: async (args: string, ctx: any) => {

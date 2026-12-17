@@ -115,7 +115,8 @@ def _spec_models(spec_dir, participants):
 
 
 
-def gen_agent_def(agent, participants, models=None, stances=None, extra=None):
+def gen_agent_def(agent, participants, models=None, stances=None, extra=None,
+                  topic=None, question_path=None):
     """agent prompt 文件（Pi 适配：纯 markdown，无 opencode frontmatter）。
 
     Pi 没有 opencode agent 定义机制；每个 agent 的身份/分工通过
@@ -139,7 +140,9 @@ def gen_agent_def(agent, participants, models=None, stances=None, extra=None):
               .replace("{N}", str(len(participants)))
               .replace("{PARTICIPANTS_DISPLAY}", "、".join(participants))
               .replace("{MODEL_BODY}", model_body)
-              .replace("{STANCE_REF}", stance_ref))
+              .replace("{STANCE_REF}", stance_ref)
+              .replace("{TOPIC}", topic or "（见 question.md）")
+              .replace("{QUESTION_PATH}", question_path or "question.md"))
     if extra:
         # 视角正文接在"## 你的视角任务书"标题下（本函数只管拼接，
         # 身份与任务书的分界由模板定义）
@@ -354,10 +357,7 @@ def setup_environment(args, participants, base, spec_dir=None,
     # 误当成"显式给了默认值"（2026-09-27 用户要求：不能有强制设置配额的操作）。
     startup, startup_src, startup_notes = spec_gen.resolve_startup(
         {"max-meeting": args.max_meeting,
-         "stall-timeout": args.stall_timeout,
-         "summary-front": getattr(args, "summary_front", None),
-         # fork 源模式也走同一套优先级（让 `/multi-viewers` 不带 flag 也能用 summary）
-         "fork-mode": getattr(args, "fork_mode", None)},
+         "stall-timeout": args.stall_timeout},
         spec_dir=spec_dir)
     for _n in startup_notes:
         print(f"[startup] {_n}")
@@ -368,46 +368,8 @@ def setup_environment(args, participants, base, spec_dir=None,
                                startup["max-meeting"],
                                extension_policy=args.extension_policy,
                                stall_timeout=startup["stall-timeout"],
-                               fork_source=getattr(args, "fork_source", None),
-                               fork_cwd=os.getcwd(),
-                               fork_mode=startup["fork-mode"]),
-                                    f, indent=2, ensure_ascii=False)
-    # ---- 定向摘要 base（决策 24）：forkMode=summary 时**在 setup 生成一次** ----
-    # 为什么在 setup 而不是各 loop 的首唤里：三 loop 是独立进程，各自生成会
-    # ① 重复付费；② 得到**不一致**的摘要（同一输入两次结果不同）——setup 是
-    # 唯一的单写入者，且 loops 在 setup 之后才 spawn。
-    # 失败 ⇒ 把 protocol.json 的 forkMode **改回 budget**（单一事实源要诚实：
-    # 运行期真用哪个模式，protocol 里就写哪个），并打印可见警告；base 不存在时
-    # loop 也会可见地回落（双保险，都不静默）。
-    # 位置：必须在 setup commit **之前**（loop 读的是 bare HEAD:protocol.json）。
-    if startup["fork-mode"] == "summary" \
-            and getattr(args, "fork_source", None):
-        _m0, _v0 = models.get(participants[0], (None, None))
-        _stats, _err = meeting_loop.generate_compact_base(
-            args.fork_source,
-            os.path.join(base, meeting_fs.COMPACT_BASE_NAME),
-            _m0 or dm,
-            spec_topic or args.topic or "",
-            front_tokens=startup["summary-front"])
-        if _err:
-            print(f"[summary] 定向摘要生成失败 → 本次回落 budget：{_err}")
-            _proto_path = os.path.join(wa, "protocol.json")
-            with open(_proto_path, encoding="utf-8") as _f:
-                _proto = json.load(_f)
-            _proto["forkMode"] = "budget"
-            with open(_proto_path, "w", encoding="utf-8") as _f:
-                json.dump(_proto, _f, indent=2, ensure_ascii=False)
-        else:
-            print(f"[summary] 定向摘要就绪：摘要 est≈{_stats['summary_est']} ｜ "
-                  f"限幅目标 前部 {_stats['front_tokens']} + 尾部 {_stats['keep_tail']}"
-                  f" = {_stats['front_tokens'] + _stats['keep_tail']}"
-                  f"（摘要器读入 {_stats['input_entries']} 条）"
-                  f" ｜ 前部限幅丢弃 {_stats['input_dropped']} 条"
-                  f"（源可见 est≈{_stats['source_est']}）"
-                  f" ｜ 生成 {_stats['wall_sec']}s"
-                  f" ｜ 模型 {_stats.get('model') or '(默认)'}"
-                  "（详细构成见报告「上下文」行）")
-
+                               project_cwd=os.getcwd()),
+                  f, indent=2, ensure_ascii=False)
     with open(os.path.join(wa, "question.md"), "w") as f:
         if spec_question is not None:
             # spec 提供 → 整文件（跳过首行）作为 question.md（设计 16.6）
@@ -443,11 +405,17 @@ def setup_environment(args, participants, base, spec_dir=None,
         with open(os.path.join(workdir, "AGENTS.md"), "w") as f:
             f.write(gen_agents_md(args, p, participants, spec_background,
                                   main_pi_cwd=os.getcwd(),
-                                  extension_policy=args.extension_policy))
+                                  extension_policy=args.extension_policy,
+                                  topic=spec_topic or args.topic,
+                                  question_path=os.path.join(
+                                      workdir, "question.md")))
         mv = models[p]        # 归一后必有条目（见上方归一循环）
         with open(os.path.join(workdir, ".pi/agent", f"{p}.md"), "w") as f:
             f.write(gen_agent_def(p, participants, {p: mv[0]} if mv[0] else None,
-                                  stances_arg, agent_extra.get(p)))
+                                  stances_arg, agent_extra.get(p),
+                                  topic=spec_topic or args.topic,
+                                  question_path=os.path.join(
+                                      workdir, "question.md")))
         with open(os.path.join(workdir, "pi-agent.json"), "w") as f:
             json.dump({
                 "model": mv[0] or "",
@@ -472,9 +440,8 @@ def setup_environment(args, participants, base, spec_dir=None,
     print(f"[setup] 环境就绪: {base}（{len(participants)} agents: {', '.join(participants)}）")
     # 生效值 + **来源**一并打印（用户 2026-09-27 的疑虑：默认值有没有被静默覆盖）
     q = " · ".join(f"{k}={startup[k]}（{startup_src[k]}）"
-                   for k in meeting_fs.STARTUP_DEFAULTS if k != "fork-mode")
+                   for k in meeting_fs.STARTUP_DEFAULTS)
     print(f"[setup] 配额 {q}, "
-            f"forkMode={startup['fork-mode']}（{startup_src['fork-mode']}）, "
           f"立场={'有' if (args.stances or spec_dir) else '无'}, "
           f"extensionPolicy={args.extension_policy}")
 
@@ -621,7 +588,7 @@ from spec_gen import (  # noqa: F401
     _snapshot_viewers, _discover_viewers, list_agent_md,
     viewer_set_error, gen_agents_md, gen_protocol,
     pi_sessions_dir, current_session_file, _join_model_ref,
-    _default_model, _detect_pi_model_thinking, resolve_fork_source,
+    _default_model, _detect_pi_model_thinking,
     MAX_AGENT_NAME_LEN,
 )
 from observability import (  # noqa: F401
@@ -649,29 +616,10 @@ def main():
                         help="meeting 阶段发言配额（每 agent；不给则用默认值配置/spec）")
     parser.add_argument("--stall-timeout", type=int, default=None,
                         help="无进展超时兜底（秒；不给则用默认值配置/spec）")
-    parser.add_argument("--summary-front", type=int, default=None,
-                        help="定向摘要（--fork-mode summary）的**前部**规模"
-                             "（tokens est，默认 %d）：越大 = 更多历史被摘要覆盖、"
-                             "也更贵；越小 = 更多更早条目被丢弃"
-                             % meeting_fs.DEFAULT_SUMMARY_FRONT_TOKENS)
     parser.add_argument("--spec-gen", metavar="DIR", default=None,
                         help="生成 spec 骨架到 DIR（如 --spec-gen myspec/；不需 --dir）")
     parser.add_argument("--spec", default=None,
                         help="讨论规格目录（内容源：question/background/agents，优先于 CLI 内容参数）")
-    # 默认 None：区分"没指定"与"显式给了默认值"——否则会静默覆盖用户设的默认值
-    # 与 spec/startup.md（与配额三个 flag 同款，2026-10-08 扩到 fork-mode）
-    parser.add_argument("--fork-mode", default=None,
-                        choices=list(meeting_fs.FORK_MODES),
-                        help="fork 裁剪策略：budget=预算+折叠；"
-                             "summary=远端摘要（**默认**；指令只覆盖 ≈53%%（占比），含 pi 自己的 split-turn 段）"
-                             "+近端原始窗口，背景约为 budget 的 1/3（决策 24）；"
-                             "compaction=按 compaction 边界（中小会话零损失）；"
-                             "full=全量（小会话/验证）")
-    parser.add_argument("--fork-source", default=None,
-                        help="主 session 文件绝对路径（fork-only）：写入 "
-                             "protocol.json，各 agent 首唤由本地生成 fork "
-                             "源挂载主上下文；不传 = 从主 pi 环境自动解析"
-                             "（PI_SESSION_ID；解析失败明确报错）")
     parser.add_argument(
         "--extension-policy",
         choices=list(meeting_fs.EXTENSION_POLICIES),
@@ -805,15 +753,6 @@ def main():
         if err:
             print(err)
             sys.exit(1)
-        # fork-only（2026-09-09 定）：创建必须携带主 session 文件——无
-        # fork 上下文的多视角分析违背产品本质，明确报错而非静默退化。
-        # --fork-source 未显式传 → 从主 pi 环境（PI_SESSION_ID）自动解析
-        # （收归 python：与 models 探测同款路径约定）
-        if not args.fork_source:
-            args.fork_source, fork_err = resolve_fork_source()
-            if fork_err:
-                print(fork_err)
-                sys.exit(1)
         # 无 spec 时创建必须给 --topic（否则是无效的 --start 单独用）
         if not args.spec and not args.topic:
             print("错误: 需要 --topic（或使用 --skip-setup 启动已有环境）")

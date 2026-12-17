@@ -44,10 +44,8 @@ PROG = os.environ.get("MV_INVOKED_AS") or "scripts/mv.sh"
 
 USAGE = f"""用法:
   {PROG} --prepare "<问题>" [--background "<背景>"] [--agents "a,b,c"|4]
-  {PROG} --start <spec目录> [--fork-mode budget|summary|compaction|full]
   {PROG} --start <spec目录> [--extension-policy none|mc-tools|all]
   {PROG} --start <spec目录> [--max-meeting N] [--stall-timeout S]
-  {PROG} --start <spec目录> [--summary-front N]   # 定向摘要的前部规模（仅 forkMode=summary）
                              # 配额：建环境时固化进 protocol.json（默认 15 / 600）
   {PROG} --status  [dir]
   {PROG} --report  [dir]
@@ -443,9 +441,8 @@ def cmd_start(spec_dir, extra):
     dir_name = "mv" + (f"-{session_id}" if session_id else "") + f"-{stamp}"
     dir_path = os.path.join(os.getcwd(), dir_name)
 
-    # 第 1 步：创建分析环境（不启动；fork 源由 python 侧 resolve_fork_source
-    # 自动解析）。余参原样转发（--fork-mode 等）：值识别与默认值的唯一家在
-    # python argparse，本层不解析、不丢弃。
+    # 第 1 步：创建分析环境（不启动）。余参原样转发（--max-meeting 等）：
+    # 值识别与默认值的唯一家在 python argparse，本层不解析、不丢弃。
     if _call([PYTHON, START_DISCUSSION, "--dir", dir_path,
               "--spec", spec_dir] + extra):
         fail("环境创建失败，请查看上方输出")

@@ -100,7 +100,7 @@ export function localShellOps(): {
 
 /** 跑一次子进程并收输出。三处调用点的差异全部显式化（合并前是三份样板）：
  *  `sid`/`sessionFile` 决定是否注入 `PI_SESSION_ID` / `PI_SESSION_FILE`——它们是
- *  目录命名、`--find-dir` 与 fork 源解析的钥匙；`PI_SESSION_FILE` 是**精确路径**
+ *  目录命名、`--find-dir` 与模型探测的钥匙；`PI_SESSION_FILE` 是**精确路径**
  *  （优先于"按 sid 匹配文件名"，省掉一层猜测）；
  *  `mergeStderr` 决定 stderr 是否并进同一缓冲（不并时必须 resume 掉，否则管道满阻塞）。 */
 function capture(

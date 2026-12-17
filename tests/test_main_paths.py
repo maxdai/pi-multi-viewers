@@ -91,22 +91,21 @@ class TestCliExitCodes(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = os.path.join(tmp, "discuss-x")
             os.makedirs(base)
-            r = self._run(["--dir", base, "--topic", "T", "--agents", "a,b",
-                           "--fork-source", "/s/x.jsonl"])
+            r = self._run(["--dir", base, "--topic", "T", "--agents", "a,b"])
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
     def test_bad_agent_name_exit1(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             r = self._run(["--dir", os.path.join(tmp, "d"), "--topic", "T",
-                           "--agents", "a b", "--fork-source", "/s/x.jsonl"])
+                           "--agents", "a b"])
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
     def test_human_reserved_exit1(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             r = self._run(["--dir", os.path.join(tmp, "d"), "--topic", "T",
-                           "--agents", "a,human", "--fork-source", "/s/x.jsonl"])
+                           "--agents", "a,human"])
             self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
 
 
@@ -138,10 +137,10 @@ class TestMeetingLoopMain(unittest.TestCase):
         subprocess.run(["git", "config", "user.name", "t"], cwd=w, check=True)
         subprocess.run(["git", "config", "user.email", "t@t"], cwd=w, check=True)
         with open(os.path.join(w, "protocol.json"), "w") as f:
-            json.dump({"participants": ["a", "b"], "resultWriter": "b",
-                       "maxMeetingRounds": 10, "maxRRRounds": 7,
+            json.dump({"participants": ["a", "b"],
+                       "maxMeetingRounds": 10,
                        "stallTimeoutSeconds": 600,
-                       "forkSource": self.src, "forkCwd": w}, f)
+                       "projectCwd": w}, f)
         os.makedirs(os.path.join(w, "b"))
         with open(os.path.join(w, "b/0001.md"), "w") as f:
             f.write("---\nfrom: b\ntype: concluded\nmode: concluded\n---\n")
@@ -171,23 +170,22 @@ class TestMeetingLoopMain(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_invalid_fork_mode_exits_nonzero(self):
-        """loop 门（P0，e2e10 评审）：protocol.json 的 forkMode 非法 →
-        [fatal] + 退出码非零（配置错误不进 engine 重试路径），且不生成
-        fork 源。历史值（rename 前的 curated）同样被拦。"""
+    def test_old_protocol_without_project_cwd_exits_nonzero(self):
+        """决策 26：旧版分析目录（protocol 无 projectCwd，含 forkSource/forkMode）
+        → loop 明确报错退出（不静默退化到把 workdir 当 cwd）。"""
         tmp, base, w = self._make_done_env()
         try:
             proto_path = os.path.join(w, "protocol.json")
             with open(proto_path) as f:
                 proto = json.load(f)
-            proto["forkMode"] = "curated"       # rename 前的历史值
+            del proto["projectCwd"]
+            proto["forkSource"] = "/old/src.jsonl"      # 旧字段在场
+            proto["forkMode"] = "summary"
             with open(proto_path, "w") as f:
                 json.dump(proto, f)
-            # 协议权威在 bare HEAD（LLM 可改本地副本 → 判定不读本地）——
-            # 提交后才生效
             subprocess.run(["git", "add", "-A"], cwd=w, check=True,
                            capture_output=True)
-            subprocess.run(["git", "commit", "-m", "bad forkMode"], cwd=w,
+            subprocess.run(["git", "commit", "-m", "old protocol"], cwd=w,
                            check=True, capture_output=True)
             subprocess.run(["git", "push", "origin", "HEAD"], cwd=w,
                            check=True, capture_output=True)
@@ -198,12 +196,7 @@ class TestMeetingLoopMain(unittest.TestCase):
             self.assertNotEqual(r.returncode, 0)
             out = r.stdout + r.stderr
             self.assertIn("[fatal]", out)
-            self.assertIn("forkMode", out)
-            # 未生成 fork 源（值域门在 open 之前）
-            sessions_dir = os.path.join(base, "pi-sessions")
-            self.assertFalse(os.path.isdir(sessions_dir) and
-                             [f for f in os.listdir(sessions_dir)
-                              if f.startswith("fork-src-")])
+            self.assertIn("projectCwd", out)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -402,7 +395,7 @@ class TestBuildReport(unittest.TestCase):
         for k, v in (("user.name", "t"), ("user.email", "t@t")):
             subprocess.run(["git", "config", k, v], cwd=w, check=True)
         with open(os.path.join(w, "protocol.json"), "w") as f:
-            json.dump({"participants": ["a", "b"], "resultWriter": "b",
+            json.dump({"participants": ["a", "b"],
                        "maxMeetingRounds": 10}, f)
         subprocess.run(["git", "add", "-A"], cwd=w, check=True,
                        capture_output=True)
@@ -452,17 +445,9 @@ class TestBuildReport(unittest.TestCase):
             with open(os.path.join(base, "work-a", "pi-agent.json"), "w") as f:
                 json.dump({"model": "m", "thinking": "high"}, f)
             os.makedirs(os.path.join(base, "pi-sessions"))
-            with open(os.path.join(base, "pi-sessions/fork-src-sid-a.jsonl"),
+            with open(os.path.join(base, "pi-sessions/session-sid-a.jsonl"),
                       "w") as f:
-                # 边界**之前**的历史条目（fork 携带）——不得计入本轮
-                f.write(json.dumps({"type": "message", "message": {
-                    "role": "assistant", "stopReason": "stop",
-                    "usage": {"input": 999999, "output": 999999}}}) + "\n")
-                # 边界条目（append_handoff_turns 写入；显式本轮起点）
-                f.write(json.dumps({
-                    "type": "custom_message", "customType": "mv.analysis-start",
-                    "display": False}) + "\n")
-                # pi 打开会话时写入的生效档位（在边界之后）
+                # 决策 26：session 是从零新建的——全文即本场（无边界条目）
                 f.write(json.dumps({
                     "type": "thinking_level_change",
                     "timestamp": "2026-09-11T12:00:00.000Z",
@@ -574,9 +559,6 @@ class TestBuildReport(unittest.TestCase):
             self.assertIn("生效 high", txt)
             self.assertIn("✓ 一致", txt)
             self.assertIn("相邻条目 Δ 合计", txt)   # 口径标注
-            # 边界之前的历史 usage 不得计入本轮（999999 应被排除）
-            self.assertNotIn("999,999", txt)
-            self.assertNotIn("999.9k", txt)
             # 配额口径 = meeting 轮次/上限（不是消息总数）
             # 配额段存在 + 口径标注（本 fixture 各 1 条 meeting 消息 → 1/10）
             self.assertIn("配额：meeting a 1/10、b 1/10（消耗/上限，", txt)
@@ -947,8 +929,7 @@ class TestStartDiscussionMain(unittest.TestCase):
         """--dir + topic → setup_environment（真实构造太重，mock 验证分发）。"""
         import start_discussion as sd
         with mock.patch("sys.argv", ["start_discussion.py", "--dir", "/x",
-                                     "--topic", "T", "--agents", "a,b",
-                                     "--fork-source", "/s/main.jsonl"]):
+                                     "--topic", "T", "--agents", "a,b"]):
             with mock.patch("start_discussion.setup_environment") as se:
                 with mock.patch("start_discussion.os.path.isdir",
                                 return_value=False):
@@ -1119,84 +1100,6 @@ class TestFindCurrentDir(unittest.TestCase):
             self.assertEqual(rc4, 1)
 
 
-class TestReportContextLine(unittest.TestCase):
-    """报告「上下文」行：**所有模式都打**（A4），且口径按 A1–A5 呈现。
-
-    取数两处：base 记账（`context-base.json`，摘要侧）+ fork 源 header
-    （`forkBaseTokensEst`，背景基础文本，**四模式统一写**）。
-    """
-
-    def setUp(self):
-        self.tmp = tempfile.mkdtemp(prefix="mvctx-")
-        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
-
-    def _line(self, mode, stats=None, fork=None):
-        """fork = (est, dropped) 时写一个带新键的 fork 源文件并指进 protocol。"""
-        out = []
-        proto = {"forkMode": mode}
-        if fork is not None:
-            fp = os.path.join(self.tmp, "fork.jsonl")
-            hdr = {"type": "session", "forkSourceMode": mode,
-                   "forkBaseTokensEst": fork[0]}
-            if fork[1] is not None:
-                hdr["forkBaseDroppedEntries"] = fork[1]
-            with open(fp, "w", encoding="utf-8") as f:
-                f.write(json.dumps(hdr) + "\n")
-            proto["forkSource"] = fp
-        with mock.patch.object(meeting_fs, "read_protocol", return_value=proto):
-            if stats is not None:
-                with open(os.path.join(self.tmp, meeting_fs.COMPACT_BASE_STATS),
-                          "w", encoding="utf-8") as f:
-                    json.dump(stats, f)
-            observability._report_context_line(self.tmp, out)
-        return out
-
-    def test_all_modes_get_a_line(self):
-        # A4：此前只对 summary 打印（数据已在、只缺打印）
-        self.assertIn("预算裁剪", self._line("budget", fork=(26700, 1234))[0])
-        self.assertIn("背景 est≈26700", self._line("budget", fork=(26700, 1234))[0])
-        self.assertIn("丢弃 1234 条", self._line("budget", fork=(26700, 1234))[0])
-        self.assertIn("全量", self._line("full", fork=(26700, None))[0])
-        self.assertIn("按 compaction 边界",
-                      self._line("compaction", fork=(26700, None))[0])
-        self.assertEqual(len(self._line(None)), 1)      # 未知模式也给一行（不静默）
-
-    def test_prints_structure_for_summary(self):
-        out = self._line("summary",
-                         {"summary_est": 1234, "dropped_entries": 42,
-                          "model": "m-x", "keep_tail": 20000,
-                          "front_tokens": 80000, "wall_sec": 38.0,
-                          "usage": {"input": 70405, "output": 4703,
-                                    "cacheRead": 0, "reasoning": 784},
-                          "input_dropped": 282, "source_est": 296622},
-                         fork=(26844, None))
-        self.assertEqual(len(out), 1)
-        line = out[0]
-        self.assertIn("定向摘要", line)
-        # A2：背景 = 摘要 ＋ 窗口，读数处相加、各自标口径
-        self.assertIn("背景 = 摘要 est≈1234 + 窗口 est≈26844（各自字符/3、不含对方）", line)
-        self.assertIn("被摘要覆盖 42 条", line)
-        self.assertIn("摘要模型 m-x", line)
-        # A1：限幅目标 = 前部 + 尾部（此前只印前部）
-        self.assertIn("限幅目标 前部 80000 + 尾部 20000 = 100000", line)
-        self.assertIn("实际请求 70405 tokens（输出 4703，含推理 784）", line)
-        self.assertIn("生成 38.0s", line)                # A5
-        self.assertIn("限幅丢弃 282 条（源可见 est≈296622）", line)
-        # A3：三个平行字段不再出现
-        for gone in ("window_est", "tokens_before", "input_est", "摘要器读入"):
-            self.assertNotIn(gone, line)
-
-    def test_missing_fork_stats_falls_back_to_na(self):
-        out = self._line("summary", {"summary_est": 1, "dropped_entries": 0},
-                         fork=None)
-        self.assertIn("窗口 est n/a", out[0])
-
-    def test_missing_stats_is_n_a(self):
-        out = self._line("summary", None)
-        self.assertEqual(len(out), 1)
-        self.assertIn("n/a", out[0])
-
-
 class TestCliHelpRenders(unittest.TestCase):
     """两个入口的 `--help` 必须能渲染（真 subprocess 跑生产调用链）。
 
@@ -1214,8 +1117,9 @@ class TestCliHelpRenders(unittest.TestCase):
 
     def test_start_discussion_help(self):
         out = self._help("start_discussion.py")
-        self.assertIn("--fork-mode", out)
-        self.assertIn("summary", out)
+        self.assertIn("--max-meeting", out)
+        self.assertIn("--extension-policy", out)
+        self.assertNotIn("--fork-mode", out)       # 决策 26 已删
 
     def test_mv_cli_help(self):
         out = self._help("mv_cli.py")
