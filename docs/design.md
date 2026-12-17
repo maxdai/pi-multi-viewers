@@ -753,7 +753,9 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     **② 流程 = 只留 meeting 阶段**：删 `round-robin` 轮转 / `pass` / `max-rr` /
     `all-freezing` 相位 / `concluded`（原义=收尾完成）/ resultWriter。
     `freezing` 保留，语义改成 **"我此刻无话"、可恢复**（删掉"冻结后本阶段不能发言"的锁）：
-      · 触发 = 有别人的新 `message`（**`freezing` 不触发**）；每轮二选一 `message` / `freezing`；
+      · 触发 = 有别的**参与者**新写的 `message`（**`freezing` 不触发**；**human 不触发**——
+       判定谓词 `meeting_core.has_new_messages_for_me(..., participants)` 按 participants
+       过滤，终局 `unseen` 用同一谓词）；每轮二选一 `message` / `freezing`。
       · 配额只数 `message`（freezing 不计）；配额尽 ⇒ 确定性写一条 freezing，
         **此后不再响应任何新 message**（配额是硬上限）；配额尽者**不再要求
         "读到最新"**（否则全员配额尽后只能等 stall）；终局标记 `concluded` 由
@@ -762,7 +764,13 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
         （每人 last 的 `seen_at` 之后没有别人的新 message —— 复用 `stale` 判据）；
         ② 全员配额尽（= ① 的副产品）；③ stall 接管；
       · "细小意见不值得吵醒别人" ⇒ 由**提示词门槛**（什么值得写成 `message`）控制，非机制；
-      · human 插话**暂不参与**（新状态机不为它设分支；`--say`/human_sayer 代码先留着不动）。
+      · human 插话**暂不参与**判定与配额（决策 25 定；落地 = 方案 A：判定谓词按
+        participants 过滤 ⇒ human 不触发唤醒、不阻断终局；配额无补偿（不再有旧
+        `human_msg_count` 配额增量）；**信息层不变**——human 消息仍在 bare/meta/prompt
+        清单与 transcript 里，agent 被别的参与者 message 唤醒时照样读得到；
+        `--say`/human_sayer 通道代码保留。
+        *语义后果（已知取舍）*：静默期（全员 freezing/终局后）插话不唤醒任何人；
+        终局后的插话只留在 transcript 由人自己读。
 
     **③ 状态判据（4 态）**：`not-exists` / `running` / `done`（= **有终局标记**，loop 写，
     沿用 `concluded` 词）/ `stopped`（无标记且 loop 全死；**`stalled` 合并进来**）。

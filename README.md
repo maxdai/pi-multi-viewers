@@ -98,7 +98,7 @@ ls ~/.pi/agent/npm/node_modules/pi-multi-viewers/scripts/mv.sh
 | `/multi-viewers-setup` | prompt | 建视角（建议 → 你定 → `--set-viewer` 落盘 → 给你审） |
 | `/multi-viewers "<主题>"` | extension | 分析：prepare → **暂停点弹窗** → start → 交付观看命令 |
 | `/multi-viewers-finish` | extension | 收尾：status → 确认 → cleanup（导出 transcript + 报告落盘） |
-| `/multi-viewers-say "<文本>"` | extension | 插话（human 消息，各视角可见可回应） |
+| `/multi-viewers-say "<文本>"` | extension | 插话（human 消息；**不触发唤醒、不阻断终局**——出现在视角可读清单里时可见；决策 25 暂不参与判定） |
 | `/multi-viewers-config [<键> <值>]` | extension | 查看/修改**启动参数默认值**（零 LLM） |
 | `scripts/mv.sh <子命令>` | CLI | 终端侧等价入口（`--prepare` / `--start` / `--status` / `--view` / `--say` / `--report` / `--wait` / `--cleanup` / `--viewers` / `--set-viewer` / `--set-default`）——pi 内命令内部也走它 |
 

@@ -69,7 +69,7 @@ mv-<PI_SESSION_ID>-* 最新；无匹配则报错要求显式传目录）
 
 human 通道:
   --view: 增量查看分析进展（--since 之后的新消息+状态；末尾输出 HEAD=<hash>，主 pi 记录作下轮 --since）
-  --say:  插话（写一条 human 消息，agents 可见并可回应）
+  --say:  插话（写一条 human 消息；不触发唤醒/不阻断终局，agents 可读；决策 25）
 """
 
 
@@ -481,7 +481,7 @@ def cmd_start(spec_dir, extra):
 
 说明:
 - human 通道：--view 增量查看（主 pi 记录末尾 HEAD 作下轮 --since）；
-  --say 插话（agents 可见并可回应；已冻结 agent 不响应）
+  --say 插话（写 human 消息；不触发唤醒/不阻断终局，agents 可读——决策 25）
 - 讨论过程即产物：--cleanup 会把过程导出到 {dir_path}-transcript.md（与分析目录同级；
     脚本导出、零 LLM），运行状态在 {dir_path}-report.txt——之后直接读这两个文件""")
     return 0

@@ -3,7 +3,7 @@
  *
  *   /multi-viewers "<主题>"        prepare → **暂停点弹窗** → start → 预填观看命令
  *   /multi-viewers-finish          status → 确认 → cleanup（导出 transcript + 报告）
- *   /multi-viewers-say "<文本>"    插话（human 消息，各视角可见可回应）
+ *   /multi-viewers-say "<文本>"    插话（human 消息；不触发唤醒/不阻断终局，可读）
  *
  * 为什么不是 prompt：prompt 靠 LLM 逐步执行（跑命令、转述路径、判断失败），
  * 每一步都可能漏（实测：观看命令漏过 2 次、失败判据曾靠读中文报错文本）。
@@ -215,7 +215,7 @@ export default function register(pi: any) {
 
   // ---------------------------------------------------------------- 插话
   pi.registerCommand("multi-viewers-say", {
-    description: "向正在进行的多视角分析插话（human 消息，各视角可见可回应）",
+    description: "向正在进行的多视角分析插话（human 消息；不触发唤醒，agent 可读）",
     argumentHint: "<插话内容>",
     handler: async (args: string, ctx: any) => {
       const text = args.trim();

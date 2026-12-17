@@ -220,7 +220,7 @@ class TestViewer(unittest.TestCase):
 
 
 class TestFakeAgentWithHuman(unittest.TestCase):
-    """FakeAgent 多进程：human 插话注入（meeting + RR 阶段），讨论仍收敛。
+    """FakeAgent 多进程：human 插话注入（meeting 阶段），讨论仍收敛。
 
     检测力：若 rr_next_speaker 未跳过 human（轮转链断）→ 讨论死锁 →
     wait_all 超时 → 本测试失败。
