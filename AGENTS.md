@@ -115,7 +115,9 @@ agent，会让多视角退化成同名随机视角——静默退化）。
 
 **核心不变式**：状态机只在 `meeting_engine.agent_loop` 一份；fake_agent 与
 meeting_loop 通过注入 responder 复用。human 插话**不参与**判定与配额
-（决策 25：human 不在 participants，判定天然看不到它；`--say` 通道代码保留）。
+（决策 25：判定只认 participants 发的消息——`has_new_messages_for_me` 按
+participants 过滤，human 不触发唤醒、不阻断终局；信息层仍可见/进 transcript；
+`--say` 通道代码保留）。
 
 
 ## 开发铁律（每次修改代码后必核验三条，用户要求 2026-08-09）

@@ -165,10 +165,40 @@ class TestFlowComposition(unittest.TestCase):
         # 决策 25：human 插话不参与配额（上限 = max_meeting）
         self.assertLess(meeting_speak_count(messages, "a"),
                         self.args.max_meeting)
-        # 人类消息类型是 message，但它来自 human（不在 participants）——
-        # 触发判定只看参与者收到的 meta（from==human、type==message 会算）
+        # 人类消息类型是 message，来自 human（不在 participants）——
+        # 决策 25：判定只认参与者（has_new_messages_for_me 传 participants）
+        # ⇒ human 不触发唤醒、不阻断终局；信息层仍可见（meta 含 human 路径）
         msgs = each_agent_messages(self.bare, ["a", "b"])
         self.assertNotIn("human", msgs)
+        meeting_fs.git_pull(self.wa)
+        meta = meeting_fs.new_messages_with_meta(
+            self.wa, meeting_fs.read_point(self.wa, "a") or "", "a")
+        self.assertIn("human/0001.md", [m["path"] for m in meta])
+        self.assertFalse(has_new_messages_for_me(meta, "a", ["a", "b"]))
+
+    def test_chain4b_human_does_not_wake_or_block_terminal(self):
+        """human 插话（决策 25 方案 A）：不触发唤醒、不阻断终局、仍进 transcript 源。"""
+        from human_sayer import say
+        # 全员已 freezing（a/b 写协议信号）
+        write_protocol_signal(self.wa, "a", "freezing", "meeting")
+        write_protocol_signal(self.wb, "b", "freezing", "meeting")
+        # human 在全员冻结后插话
+        wh = os.path.join(self.base, "work-human")
+        say(wh, "终局前的插话")
+        lasts = each_agent_last(self.bare, ["a", "b"])
+        types = {a: lasts[a]["type"] for a in lasts}
+        unseen = {}
+        meeting_fs.git_pull(self.wa)
+        for a in ("a", "b"):
+            seen = lasts[a].get("seen_at") or ""
+            meta = meeting_fs.new_messages_with_meta(self.wa, seen, a)
+            unseen[a] = has_new_messages_for_me(meta, a, ["a", "b"])
+        self.assertEqual(unseen, {"a": False, "b": False})
+        self.assertTrue(is_discussion_done(types, unseen))
+        # 信息层不丢：transcript 渲染包含 human 消息
+        import human_viewer
+        tr = human_viewer.render_transcript(self.base)
+        self.assertIn("human/0001.md", tr)
 
     # ---- 链 5：冻结 → 终局（starter 写 concluded）→ status done ----
 
@@ -236,6 +266,26 @@ class TestFlowComposition(unittest.TestCase):
         tpath = os.path.join(parent, f"{base_name}-transcript.md")
         self.assertTrue(os.path.exists(tpath))
         self.assertIn("消息数：0", open(tpath, encoding="utf-8").read())
+
+
+class TestEnginePassesParticipants(unittest.TestCase):
+    """源码结构锁：meeting_engine 的 has_new_messages_for_me 调用必须传
+    participants——漏传会静默恢复旧行为（human 触发唤醒/阻断终局）。"""
+
+    def test_call_sites_pass_participants(self):
+        import ast
+        import inspect
+        import meeting_engine
+        tree = ast.parse(inspect.getsource(meeting_engine))
+        calls = [n for n in ast.walk(tree)
+                 if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name)
+                 and n.func.id == "has_new_messages_for_me"]
+        self.assertGreaterEqual(len(calls), 2)
+        for c in calls:
+            kw = {k.arg for k in c.keywords}
+            self.assertTrue(len(c.args) >= 3 or "participants" in kw,
+                            ast.dump(c)[:200])
 
 
 if __name__ == "__main__":

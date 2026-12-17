@@ -191,11 +191,15 @@ def validate_and_fix(frontmatter, agent, mode, head,
 # 4. 触发条件（阶段 1.4）
 # ---------------------------------------------------------------
 
-def has_new_messages_for_me(new_messages, me):
+def has_new_messages_for_me(new_messages, me, participants=None):
     """meeting 触发条件：有别人新写的 **`message`**（freezing 不触发）。
 
     new_messages: list[dict]（每条含 from/to/type 字段）
     me: 本 agent 名
+    participants: 参与者名单（可选）。给出时**只认参与者发的消息**——
+        human 等非参与者消息不触发、也不计入终局 unseen（决策 25：「human
+        插话暂不参与流程判定」）。信息层不受影响：meta/prompt 仍列出 human
+        消息（`new_messages_with_meta` 不滤），agent 被别的消息唤醒时照样读得到。
     返回: bool
     定向匹配：to == me 或 to == all 或 to 缺省（缺省 = all）
     为什么只算 `message`（决策 25）：`freezing` 只是"我此刻无话"——拿它
@@ -205,6 +209,8 @@ def has_new_messages_for_me(new_messages, me):
         f = m.get("from")
         if f == me:
             continue                      # 自己的消息不触发
+        if participants is not None and f not in participants:
+            continue                      # 非参与者（human）不参与判定
         if m.get("type") != T_MESSAGE:
             continue                      # 只 message 触发（freezing/concluded 不算）
         to = m.get("to", "all")

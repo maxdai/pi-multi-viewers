@@ -392,7 +392,7 @@ def agent_loop(workdir, agent, responder,
                 for a in agents:
                     seen = lasts[a].get("seen_at") or ""
                     meta_a = new_messages_with_meta(workdir, seen, a)
-                    unseen[a] = has_new_messages_for_me(meta_a, a)
+                    unseen[a] = has_new_messages_for_me(meta_a, a, agents)
                 exhausted = {a: core_meeting_speak_count(messages, a) >= max_meeting
                              for a in agents}
                 if is_discussion_done(all_last, unseen, exhausted):
@@ -433,7 +433,7 @@ def agent_loop(workdir, agent, responder,
             # ④.3 触发判断：有别人的新 message（freezing 不触发——决策 25）
             others_frozen = all(all_last.get(o) == T_FREEZING
                                 for o in agents if o != agent)
-            triggered = has_new_messages_for_me(meta, agent)
+            triggered = has_new_messages_for_me(meta, agent, agents)
             # 其他人都已冻结且无新消息 → 确定性 freezing（否则我要等
             # 一个永不到来的新消息，直到 stall 超时）
             if others_frozen and not triggered and all_last.get(agent) != T_FREEZING:

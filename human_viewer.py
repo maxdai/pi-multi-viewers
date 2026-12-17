@@ -16,7 +16,7 @@ human 通道的展示进程（docs/pi-helper-design.md §5.2）：纯 bare 只�
   ---
 
 --follow 模式：游标持久化 <base>/.viewer-cursor（记录的 ref），重启不丢；
-分析 done（mode == concluded）→ 打印 result.md 路径后退出。
+分析 done（mode == concluded）→ 打印【分析已结束】后退出。
 
 复用边界：frontmatter 解析/正文提取/消息文件判定/git log 输出解析全部
 来自 meeting_fs（单一实现）；本模块只做 bare 只读组装与展示格式。

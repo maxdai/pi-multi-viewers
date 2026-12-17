@@ -238,6 +238,26 @@ class TestTrigger(unittest.TestCase):
         self.assertFalse(has_new_messages_for_me(
             [msg("concluded", from_="b")], "a"))
 
+    def test_non_participant_human_does_not_trigger(self):
+        """决策 25：human 插话不参与判定——不触发唤醒（信息层仍可见）。"""
+        m = msg("message", from_="human")
+        self.assertFalse(has_new_messages_for_me(
+            [m], "a", participants=["a", "b"]))
+        # 不给 participants 时不滤（老语义/其它调用点兼容）
+        self.assertTrue(has_new_messages_for_me([m], "a"))
+        # 参与者 message 照常触发
+        self.assertTrue(has_new_messages_for_me(
+            [m, msg("message", from_="b")], "a", participants=["a", "b"]))
+
+    def test_human_not_blocking_terminal(self):
+        """全员 freezing 后 human 插话不构成 unseen（不阻断终局）。"""
+        m = msg("message", from_="human")
+        unseen = {"a": has_new_messages_for_me([m], "a", ["a", "b"]),
+                  "b": has_new_messages_for_me([m], "b", ["a", "b"])}
+        self.assertEqual(unseen, {"a": False, "b": False})
+        self.assertTrue(is_discussion_done({"a": T_FREEZING, "b": T_FREEZING},
+                                           unseen))
+
 
 # ---------------------------------------------------------------
 # 5. 配额与冻结集合

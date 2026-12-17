@@ -953,8 +953,8 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     **协议模板补两处占位**（新会话没有历史可提）：`{TOPIC}`（主题正文）与
     `{QUESTION_PATH}`（question.md 绝对路径）——写进 `AGENTS.md` 与 `agent.md`。
     **代价（诚实）**：① agents 不再知道主 pi 刚刚在聊什么——必要背景必须写进
-    spec 的 `background.md`/`question.md`（`background.md` 从"可选边界"升为
-    "唯一人工边界入口"）；② 跨会话检索（`ctx_search`）从"多余"变成真有用（决策 20
+    spec 的 `background.md`/`question.md`（`background.md` 原为"可选边界"，现是
+    唯一人工边界入口——模板标题已改为「建议填写」）；② 跨会话检索（`ctx_search`）从"多余"变成真有用（决策 20
     的检索指引起效前提改变：模板改为「你的上下文是一个新会话」）。
     **收益**：代码量大幅缩小（`meeting_fs` 约 1683 → 845 行）；不再读写主 session
     JSONL（§六 的依赖面大幅缩小，上游迁 sqlite 的风险基本消失）；消除陈旧/偏差

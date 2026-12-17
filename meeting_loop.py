@@ -557,8 +557,7 @@ def make_responder(extension_policy, project_cwd=None):
     由引擎的 commit_new_files 接管。"""
     def responder(workdir, agent, head, meta, is_first, retry):
         state = "meeting（有未读新消息，可发言或 freezing）"
-        # cwd=主项目下 LLM 不在 workdir——msg_path/meta 必须
-        # 绝对路径（legacy 模式下绝对路径同样有效，统一一条路径）
+        # cwd=主项目下 LLM 不在 workdir——msg_path/meta 必须绝对路径
         msg_path = os.path.join(workdir, agent,
                                 f"{next_msg_id(workdir, agent)}.md")
         meta_abs = [dict(m, path=os.path.join(workdir, m["path"]))

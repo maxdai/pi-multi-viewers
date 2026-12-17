@@ -351,15 +351,14 @@ def build_report(base):
                          f"{d['n']}（{_dur(d['sec'])}）")
         out.append(f"      stopReason：{' | '.join(parts)}")
     if not any_usage:
-        out.append("  n/a（session 缺失，或无本轮数据——边界条目自 2026-09-11 "
-                   "起写入，此前的老分析不适用）")
+        out.append("  n/a（session 缺失，或无本轮数据）")
     # ---- 档位对照：声明值（spec/pi-agent.json）vs 生效值（session） ----
     out.append(_report_levels_line(base, agents))
     out.append("（口径：进程跨度=pi 进程生命周期；输出=prompt 分段合计；"
                "墙钟=commit 时间差——三者不可互替；"
                "stopReason 括注 = **相邻条目 Δ 合计**（含每次唤醒首条响应；"
                "跨唤醒空闲不进入 Δ——唤醒 prompt 本身是一条 user 条目）；"
-               "消息数含流程信号（freezing/pass/concluded）与 human，"
+               "消息数含流程信号（freezing/concluded），human 单列另计；"
                "配额只计 meeting 发言）")
     return out
 
