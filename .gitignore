@@ -3,6 +3,6 @@ __pycache__/
 *.pyc
 mv-*/
 
-# 分析产物（固定位：<分析目录>-result.md / -report.txt）——供人读取/归档，不进仓库
-mv-*-result.md
+# 分析产物（固定位：<分析目录>-transcript.md / -report.txt）——供人读取/归档，不进仓库
+mv-*-transcript.md
 mv-*-report.txt
