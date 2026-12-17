@@ -365,8 +365,14 @@ def agent_loop(workdir, agent, responder,
             git_pull(workdir)
             head = git_head(workdir)
             bare = bare_of_workdir(workdir)
-            # 循环顶一次全量 bare 读取（L-M2）
-            messages = each_agent_messages(bare, agents)
+            # 循环顶一次全量读取（L-M2）——**必须与 head/meta 同一快照**：
+            # 读 workdir（刚 pull 的 HEAD），不读 live bare。理由：bare 可能
+            # 在 pull 之后又被别的 agent 推进一个 commit；那时 messages 来自
+            # 新 HEAD 而 unseen 的 diff（new_messages_with_meta(workdir,...)）
+            # 仍基于旧 HEAD ⇒ 看不见新 message ⇒ 误判"全员已读"⇒ starter
+            # 过早写 concluded（test_four_agent_crash 偶发根因；有回归测试
+            # TestLoopSnapshotConsistency 锁定）。
+            messages = each_agent_messages(workdir, agents)
             lasts = {a: (messages[a][-1] if messages[a] else None)
                      for a in agents}
             all_last = {a: (lasts[a].get("type") if lasts[a] else None)
@@ -379,7 +385,7 @@ def agent_loop(workdir, agent, responder,
 
             # ===== ② 无进展超时兜底（任何 loop 都可写，pull 后重检无才写）=====
             stall, last_head, last_head_time = _stall_elapsed(
-                bare, agents, last_head, last_head_time, head)
+                workdir, agents, last_head, last_head_time, head)
             if stall > stall_timeout:
                 log(agent, f"无进展超过 {stall_timeout}s——超时兜底")
                 write_concluded(bare, workdir, agent)

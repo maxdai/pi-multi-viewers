@@ -511,5 +511,71 @@ class TestPollSleepSeconds(unittest.TestCase):
         self.assertIn("_poll_sleep_seconds", names, names)
 
 
+class TestLoopSnapshotConsistency(unittest.TestCase):
+    """终局判据必须基于与 unseen 判定**同一个 HEAD 快照**。
+
+    历史 bug（test_four_agent_crash 偶发）：循环顶 git_pull 后，状态用 live
+    bare 读（可能已被别的 agent 推进一个 commit），unseen 却用本地 workdir
+    HEAD（旧一档）算 diff ⇒ seen_at 之后的新 message 看不见 ⇒ 误判全员已读
+    ⇒ starter 过早写 concluded，别的新消息从此不被处理。
+    """
+
+    def test_terminal_check_does_not_mix_bare_and_workdir_snapshot(self):
+        import meeting_engine
+        from meeting_fs import git_pull
+
+        tmp, base, bare, works = make_env(("a", "b", "c", "d"))
+        try:
+            C0 = git_head(works["a"])
+            # C1: c 写 message P（seen_at=C0）——b 尚未读到它
+            write_and_commit(works["c"], "c", 1, {"seen_at": C0}, body="P")
+            C1 = git_head(bare)
+            for w in works.values():
+                git_pull(w)
+            # C2 (H1)：a/c/d 已读 P（seen_at=C1）→ freezing；b 未读（seen_at=C0）
+            write_and_commit(works["a"], "a", 1,
+                             {"type": "freezing", "seen_at": C1})
+            write_and_commit(works["c"], "c", 2,
+                             {"type": "freezing", "seen_at": C1})
+            write_and_commit(works["d"], "d", 1,
+                             {"type": "freezing", "seen_at": C1})
+            write_and_commit(works["b"], "b", 1,
+                             {"type": "freezing", "seen_at": C0})
+            H1 = git_head(bare)
+            for w in works.values():
+                git_pull(w)
+            # 并发窗口：a 的 loop 刚 pull 完 H1（workdir 停在 H1）后，
+            # b 的另一进程把响应（message + freezing）推到 bare = H2
+            write_and_commit(works["b"], "b", 2, {"seen_at": H1}, body="M")
+            write_and_commit(works["b"], "b", 3,
+                             {"type": "freezing", "seen_at": H1})
+
+            class StopLoop(BaseException):
+                pass
+
+            called = []
+
+            def fake_concluded(*args, **kwargs):
+                called.append(args)
+                return True
+
+            with mock.patch.object(meeting_engine, "git_pull",
+                                   side_effect=lambda _w: None), \
+                 mock.patch.object(meeting_engine, "write_concluded",
+                                   side_effect=fake_concluded), \
+                 mock.patch.object(meeting_engine.time, "sleep",
+                                   side_effect=lambda _s: (_ for _ in ()).throw(StopLoop())):
+                try:
+                    meeting_engine.agent_loop(
+                        works["a"], "a", lambda *a, **k: True, max_meeting=4)
+                except StopLoop:
+                    pass
+            self.assertEqual(
+                called, [],
+                "基于混合快照（bare=H2 vs workdir=H1）误判终局——b 的新 message 未被看见")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()

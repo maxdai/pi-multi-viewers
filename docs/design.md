@@ -763,6 +763,12 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
       · **终局**（无强制共识）：① 全员最后一条 = freezing **且都读到最新**
         （每人 last 的 `seen_at` 之后没有别人的新 message —— 复用 `stale` 判据）；
         ② 全员配额尽（= ① 的副产品）；③ stall 接管；
+      · **判定快照一致性（实现不变式，2026-12-17 修）**：每轮循环的状态读取
+        （`messages`/lasts）、`seen_at` 的 diff、触发 `meta` 必须读**同一个 HEAD 快照**
+        （刚 pull 的 `workdir`）；不得把 live bare 与本地 HEAD 混用——bare 可能已领先
+        一两个 commit，混读时 `unseen` 的 diff 基于旧树，漏掉新 message ⇒ 误判"全员
+        已读"⇒ starter 过早写 `concluded`（`test_four_agent_crash` 偶发根因；回归测试
+        `tests/test_meeting_engine.py::TestLoopSnapshotConsistency` 锁定）。
       · "细小意见不值得吵醒别人" ⇒ 由**提示词门槛**（什么值得写成 `message`）控制，非机制；
       · human 插话**暂不参与**判定与配额（决策 25 定；落地 = 方案 A：判定谓词按
         participants 过滤 ⇒ human 不触发唤醒、不阻断终局；配额无补偿（不再有旧
