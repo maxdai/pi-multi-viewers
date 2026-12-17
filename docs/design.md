@@ -1,7 +1,8 @@
 # pi-multi-viewers 设计文档
 
 多视角协同分析：把主 pi session **fork** 成 N 个视角 agent，各带一份视角
-任务书，在 meeting 协议下交锋、收敛，产出共识结果。
+任务书，在 meeting 协议下自由交锋（**不做强制收敛**）。**过程本身即产物**——
+主 pi 一次读回整个过程（transcript）自行判断/总结（决策 25）。
 
 与 [pi-agents-helper](https://github.com/maxdai/pi-agents-helper) 平行演化，
 共享 meeting 协议核心（`meeting_core` / `meeting_fs` / `meeting_engine`），
@@ -106,7 +107,7 @@ compaction 的 `firstKeptEntryId` 起 + 其后的条目"——窗口内含 compa
 | `wake-logs/<agent>-<epoch>.txt` | loop | `CMD: <shlex.quote 单行>` | 人（排错第一手段） | 否 | O(prompt) |
 | `status-<agent>.json` | loop | `{"sessionID": ...}` | 流程（崩溃恢复） | 是（恢复用） | O(1) |
 | `pi-sessions/fork-src-*.jsonl` | pi | 文档化 session schema（`usage`/`stopReason`/`timestamp`/`thinkingLevel`） | fork 构建 + `--report` | 否（报告用） | O(MB) 全量 → **禁轮询** |
-| `result.md`（固定位） | resultWriter loop | 结论文档 | 人 | 是（收尾判据） | — |
+| `<base>-transcript.md`（cleanup 落盘） | 脚本（零 LLM，从 bare 导出，决策 25） | 头部（主题/参与人）+ 索引 + 逐条消息 | 主 pi / 人 | 否（内容产物） | O(transcript) |
 | `--report`（视图） | observability | 文本行（`--cleanup` 另落盘 `<base>-report.txt`） | 人（**三个出口**，见下） | **否**（不得升级为验收 gate） | 冷路径一次性 —— **O(session 大小)**：每 agent 读整个 fork-src jsonl（实测 3 × 789KB ≈ 2.4MB/次、50–150ms/次，×3 出口 <0.3s/次分析），**不得进入任何轮询路径**（e2e16 评审量化） |
 
 **报告的字段集**（e2e17 评审后定稿，后续增补不计数——字段行以本表为准）——
@@ -122,7 +123,7 @@ compaction 的 `firstKeptEntryId` 起 + 其后的条目"——窗口内含 compa
 | `effective_levels` | `[thinkingLevel…]`（session 侧，去重保序） | `档位：声明 X ｜ 生效 Y ｜ ✓一致 / ⚠不一致` |
 | （对照）`declared` | `pi-agent.json.thinking` | 同上——声明值与生效值**并列**（此前从没人对照过：探测失败会静默取档，spec 表面正常） |
 | `扩展策略` 行 | `声明 / 生效 / strict / 降级原因` | 声明 = `protocol.extensionPolicy`；生效 = loop log 的**登记行**（首唤打一次：`扩展策略: 声明=X 生效=Y strict=0\|1[ 降级原因=…]`）→ 报告给"声明 vs 生效 + ⚠ 生效≠声明"（与"档位：声明/生效"同型；e2e24 评审 E2）|
-| `终止` 行 | 分类 + 原料计数 | `终止：共识（RR 全体 pass）｜freezing N / all-freezing N / pass N / stall 接管行 N`；分类判据只有事实（bare 的 type 计数 + loop log 的"超时兜底/声明接管"字样）——**不做评分** |
+| `终止` 行 | 分类 + 原料计数 | `终止：全员退场 / 配额耗尽 / stall 接管`（3 类；决策 25 删「共识（RR 全体 pass）」）＋原料计数（freezing N / stall 接管行 N）；分类判据只有事实（bare 的 type 计数 + loop log 的"超时兜底/接管"字样）——**不做评分** |
 | `唤醒构成` 表 | 每次唤醒一行 + 每 agent 合计 | 四端点（spawn / 首事件 / 末事件 / exit）+ 往返数 + `Δ助手` + `Δ工具` + retry + 本唤醒内的 commit；合计给 `跨度 = 启动前 + 事件内 + 收尾` 与平均/往返/retry（e2e23 分析产出，见下） |
 | `跨度` 段 | 两个直标量各一行（`Σ进程跨度` / `墙钟跨度`）+ 派生量（`并行度`） | 两量*
 | `上下文` 行 | **所有 fork 模式都打**（`budget`/`summary`/`compaction`/`full`） | 摘要侧读 `<base>/context-base.json`；背景侧读 fork 源 header（`read_fork_stats`，O(1)） |
@@ -175,14 +176,13 @@ BOUNDARY_TYPE`）——**显式登记"历史（fork 携带）/ 本轮"的分界*
 推断都会漂移（切换叙事改措辞、时钟精度）。2026-09-11 实测：不带边界时报告
 把 717 条 fork 历史算成"本轮 367 次响应 / input 1.2M / cacheRead 136.6M"。
 
-**viewer 进度行（三样观测面）**：`--follow` 每轮在【状态】之外打印
-【进度】行——`meeting <消耗>/<上限> · … ｜ freezing <已冻结>/<总数>（名单）
-｜ rr → <下一位>`。**状态名一律用协议术语**（`meeting`/`freezing`/`rr`；
-译成中文会引入第二套命名，"冻结"到底指 freezing 还是 all-freezing 说不清）。
-判定与 `--report` 共用 core/engine 单一实现（`meeting_speak_count` /
-`frozen_agents` / `rr_next_speaker`），且共用调用方已读的 `msgs`——
-**零新增 bare 读取**（实测改动前后同为 6 次 run 调用 + 1 次 cat-file 批读；
-`rr` 位置仅在 RR 阶段按需调权威实现）。进度行**只在变化时打印**（避免刷屏）。
+**viewer 进度行（两样观测面）**：`--follow` 每轮在【状态】之外打印
+【进度】行——`meeting <消耗>/<上限> · … ｜ freezing <已冻结>/<总数>（名单）`
+（决策 25：删 RR/pass 后不再有 `rr → <下一位>`）。**状态名一律用协议术语**
+（`meeting`/`freezing`）。判定与 `--report` 共用 core/engine 单一实现
+（`meeting_speak_count` / `frozen_agents`），且共用调用方已读的 `msgs`——
+**零新增 bare 读取**（实测改动前后同为 6 次 run 调用 + 1 次 cat-file 批读）。
+进度行**只在变化时打印**（避免刷屏）。
 
 **报告的打印位置**：`--report`（手动，任意时刻）+ `--cleanup` 前（自动，
 删目录前最后一次可读——目录删后 `--report` 不可用）。cleanup 层对报告
@@ -216,7 +216,7 @@ fail-open（报告失败不阻断清理，且**打印**失败原因不静默）�
 
 不做第二持久化面（信息不减就不新增数据面）、不做心跳文件/常驻监控进程
 （可从 `/proc` + HEAD 派生；第二事实源 → 双写/残留/一致性成本）、不在
-轮询路径消费 MB 面、不做运行期 LLM 评分（有效性判断留给人 + result.md）、
+轮询路径消费 MB 面、不做运行期 LLM 评分（有效性判断留给人 + transcript）、
 不做目录内 retention（cleanup 是唯一清理点）、message frontmatter 不加
 时间戳（第二事实源 + 该字段由 LLM 写，不可信；权威时间 = commit 时间）、
 日志不 JSON 化（主消费者是人）、报告不自动落固定位（视图不占“家”；**例外**：cleanup 删目录前打印并落盘一份快照 `<base>-report.txt`，见观测面契约）。
@@ -272,7 +272,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
 5. **模型引用按契约拼接**（provider + id 两字段，无条件拼接）——不按值的
    形状猜（形状启发式会把 provider 丢掉，静默解析到同名模型）。
 6. **viewers/ 稳定视角资产**：`--prepare` 快照进 `spec/agents/`（可按场改），
-   文件名即 agent 名（中文合法），排序定 starter/RR/resultWriter，≥2 视角。
+   文件名即 agent 名（中文合法），排序定**参与者顺序**（首位 = starter，终局标记的确定性写者），≥2 视角。
    **视角文件只写视角内容**——身份（"你是 X"）、参与者名单、消息格式、
    独立纪律都由脚本从 agent 名生成（agent 名 = 文件名，单一来源；手写
    身份必然与文件名漂移）；**空视角任务书拒绝启动**（无 lenses 的 agent
@@ -283,11 +283,11 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
    被审查者。附带修掉 `result_writer` 的默认值求值缺陷（原实现
    `proto.get("resultWriter", participants(workdir)[-1])` 的第二参数无条件
    求值：每次读两遍协议，且 participants 为空时抛 IndexError——即使
-   resultWriter 已配置）。
-8. **状态判定复用状态机定义**：`check_status` 的 concluded 判定调
-   `meeting_engine.aggregate_mode`（core 单一判定），**不用 `git grep` 全文
-   匹配**——行文本匹配会被 result.md / 消息正文里的 `type: concluded`
-   误触发（实测误报 done → `--wait` 落无上界轮询）。
+   resultWriter 已配置）。（**决策 25 后 resultWriter 取消**——本条其余仍有效：协议只读 `bare HEAD:protocol.json`。）
+8. **状态判定复用状态机定义**（决策 25 后：`done` = 有终局标记 `concluded`，loop 写）：
+   `check_status` 的判定经 core 单一实现，**不用 `git grep` 全文匹配**——行文本
+   匹配会被消息正文里的 `type: concluded` 误触发（实测误报 done → `--wait` 落
+   无上界轮询）。
 9. **插话走 extension（零 LLM）**：`/multi-viewers-say <文本>` =
    `registerCommand` handler 直接 spawn `human_sayer.py`（一次调用一次返回），
    结果经 `ctx.ui.notify` 反馈——**不经过 LLM**（插话本质是本地命令执行；
@@ -313,14 +313,14 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     正在跑的分析不生效"是**设计如此**；排查时可用副本与主仓同名文件 `diff` 溯源，
     cleanup 后副本随目录消失、不可再追。
 
-11. **stall 接管 = 心跳式软仲裁（非互斥）**：非 rw 在无进展超时时接管收尾，
-    先 pull 重检共享事实（concluded / result.md）→ 写接管声明 commit
-    （**只为推进 HEAD**，使对方 `_stall_elapsed` 归零而退出该分支）→
-    finalize。毫秒级同轮窗口存在（双方都可能 finalize），但**不是死锁**：
-    靠 push 容错 + 下轮 concluded 退出兜底，产物始终唯一。声明只降低并发
-    概率，**不构成互斥保证**（注释勿写"天然唯一"）。实测（2026-09-11，
-    381 测试中的 `TestStallTakeover`）：a 进入接管 0.11s 内完成声明→收尾→
-    concluded，b 晚 1.4s 只见 concluded 即退出——正常时序下软仲裁生效。
+11. **stall 接管 = 心跳式软仲裁（非互斥）**（**决策 25 后简化**：无 rw/result，
+    只写终局标记）：任一 loop 检测到无进展超时 → pull 重检（无 `concluded` 才写）
+    → 写 `concluded`（带"接管"行，同时推进 HEAD 使对方 `_stall_elapsed` 归零）→ 退出。
+    毫秒级同轮窗口存在（两个 loop 可能都写），但**不是死锁**：靠 push 容错 + 下轮
+    见 concluded 即退出兜底；标记可重复但无害（下游只认"有 concluded"）。声明只
+    降低并发概率，**不构成互斥保证**（注释勿写"天然唯一"）。实测（2026-09-11，
+    381 测试中的 `TestStallTakeover`）：a 进入接管 0.11s 内完成，b 晚 1.4s 只见
+    concluded 即退出——正常时序下软仲裁生效。
 12. **[已被决策 25 取代：result.md 取消]** **`result.md` 的文件名与有效性阈值 = `meeting_fs.RESULT_MD` /
     `RESULT_MD_MIN_BYTES`**：产品级核心产物，此前 8 处字面量分散在
     engine/loop/viewer/start_discussion/fake_agent（`repo.git` 早已收归
@@ -364,8 +364,8 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     里一份 TS 实现，wrapper 侧完全没有，两份口径会漂移）。
     `--say` 两形态**按参数个数区分**（1 个 = 文本+自动发现；2 个 = 目录+
     文本）——不是按值猜语义。
-    配套：`--status` 在 done 时打印 `[result] <路径>`（目录可省略后调用方
-    无法自己拼 `<目录>-result.md`，路径必须由机制给出）。
+    配套：`--status` 的 `[dir] <路径>` 机器标记（决策 25 后 `[result]` 行随
+    result.md 取消；`[dir]` 让扩展能拼出带目录的可复制命令）。
 16. **prompt 里的失败判据用退出码，不用报错文本匹配**：原 prompt 要求
     "若报错含'未找到 viewers/ 目录'…" —— 匹配 stderr 文案，wrapper 文案
     一改就静默失配（LLM 会以为没报错而继续）。改为"命令非零退出 → 停下来
@@ -576,7 +576,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     **回退判据（单行规则，2026-09-27 定）**：自 **2026-09-25**（装置变更：加协议
     指引 + 第二份入口）起，连续两场「**需求场景可证在 fork 窗口之外**」且 utility≈0
     → 提议回退 `none`（**需用户拍板**）。两入口**分列计数**（`ctx_search` / MCP 工具）；
-    这是**能力取舍判据、不是性能开关**；数据来源 = 各场 `result.md` 的元信息
+    这是**能力取舍判据、不是性能开关**；数据来源 = 各场 transcript 的元信息
     （不设计数器/监控）。*前置限定不可省*——否则会把"需求不在窗口内"当成负证据
     （2026-09-27 那场即此情形：主题所需事实全在窗口/仓库内）。
     **两份入口（2026-09-25 用户裁决 B；2026-09-30 第二份改为 pi 内置 MCP）**：
@@ -721,18 +721,16 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     标记不可消失（`tests/test_mv_cli.py::TestMachineMarkers` 锁住）。**边界**：spec
     内容起草仍是真 LLM 工作（任务类型/产出形态），故为**两段式**——骨架零 LLM，
     起草/摘要走普通对话；门禁取消则保留 spec，用户编辑后自行 `mv.sh --start`。
-    **收尾状态语义（2026-09-25 评审）**：`running` 等待；`done | stalled` 并流进
-    "notify → confirm → cleanup"（照 running 处理会让用户等一个永不到来的收尾）；
-    `stopped` 走**同款形态**但语义更重：该状态**没有 result.md** ⇒ 清理什么都保不住
-      （`_preserve_result_md` 无源），删目录 = 丢掉唯一的分析现场 ⇒ 文案明说"不会留下任何
-      产物"，再经 `ui.confirm` 由用户决定（2026-10-09 用户拍板：与 done/stalled 同款体验，
-      不要求手敲命令；缺 `[dir]` 则不猜目录、给出显式命令出路）。`[dir]` 标记的理由：
-      扩展要在提示里拼**带目录**的可复制命令——`!!` 手敲时环境里没有 `PI_SESSION_ID`
-      （`session.executeBash` 不注入，实测），省略目录的命令复制过去必然失败。
-      **状态定义以 `observability.check_status` 为单一
-    事实源**（`stalled` = 有 result.md、无 concluded、loop 均不存活）——此处不复述其判据。
-    `stalled` 用独立文案（其 result 由清理时保存，不复用 done 的"已留存"路径文案）；扩展是唯一守卫
-    （CLI 的 cleanup 无状态防护）。**本轮明确不做**（防翻案）：`--json` 输出模式、
+    **收尾状态语义（决策 25 后：4 态 `not-exists` / `running` / `done` / `stopped`）**：
+    `running` 等待；`done`（= 有终局标记 `concluded`）→ "notify → confirm → cleanup"；
+    `stopped`（无终局标记且 loop 全死）→ 同款 confirm（清理前先导出 transcript；
+    缺 `[dir]` 则不猜目录、给出显式命令出路）。`stalled` 并入 `stopped`（它原是为
+    "有 result.md 无 concluded" 设的，随 result 一起消失）。**状态定义以
+    `observability.check_status` 为单一事实源**——此处不复述其判据。`[dir]` 标记的
+    理由：扩展要在提示里拼**带目录**的可复制命令——`!!` 手敲时环境里没有
+    `PI_SESSION_ID`（`session.executeBash` 不注入，实测），省略目录的命令复制过去
+    必然失败。清理产物：`<base>-transcript.md`（内容，导出失败 ⇒ 不删目录，
+    决策 25 ④）+ `<base>-report.txt`（状态，fail-open）。
     resume 新命令面、env 回退配置、`runCli` 超时、启动路径继续优化（已在 1–2s 地板）、
     给 stalled 加第三种动作。**契约例外**：扩展作为包内第一方消费者**直连**
     `mv_cli.py`（实测 shim 61ms vs 直连 58–66ms，性能上零差异；按契约一致性记例外一行）。
