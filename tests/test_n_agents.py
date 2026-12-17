@@ -3,9 +3,9 @@
 
 验证点：
 1. 并发正确性：N 个 agent 并发发言，消息不丢、无死锁、每个 agent 都发言
-2. 冻结级联：N 大时"全员 freezing → af → RR"仍能启动（或 max_rounds 兜底）
-3. 完整处理：每个 agent 处理了其他 agent 的全部 message/freezing（
-   assert_processed_complete，收束尾 pass/concluded 允许跳过）
+  2. 冻结 → 终局：N 大时全员 freezing 且都读到最新 → concluded（决策 25）
+  3. 完整处理：每个 agent 处理了其他 agent 的 message（
+     assert_processed_complete；freezing/concluded 不触发唤醒、不要求读到）
 """
 
 import os
@@ -25,11 +25,12 @@ from tests.test_meeting_concurrency import (
 class TestNAgents(unittest.TestCase):
 
     def _run(self, name, agents, sleep_map=None, crash_map=None,
-             max_meeting=4, max_rr=10, timeout=300):
+             max_meeting=4, timeout=300):
         """跑场景，返回 (base, bare, all_exit, alive)。由调用者清理。"""
-        base, bare, work_dirs = setup_env(name, agents)
+        base, bare, work_dirs = setup_env(name, agents,
+                                          max_meeting=max_meeting)
         procs, _ = spawn_agents(work_dirs, agents, sleep_map or {},
-                                crash_map or {}, max_meeting, max_rr)
+                                crash_map or {})
         all_exit, alive = wait_all(procs, timeout)
         return base, bare, all_exit, alive
 
@@ -60,7 +61,7 @@ class TestNAgents(unittest.TestCase):
         """4-agent 均衡并发：全员发言、消息不丢、无死锁。"""
         agents = ["a", "b", "c", "d"]
         base, bare, all_exit, alive = self._run(
-            "n4", agents, max_meeting=4, max_rr=10, timeout=240)
+            "n4", agents, max_meeting=4, timeout=240)
         try:
             self.assertTrue(all_exit, f"4-agent 有进程未退出: {alive}")
             self.assertEqual(alive, [], f"4-agent 有残留进程: {alive}")
@@ -77,7 +78,7 @@ class TestNAgents(unittest.TestCase):
         """5-agent 均衡并发：全参与、无死锁。"""
         agents = ["a", "b", "c", "d", "e"]
         base, bare, all_exit, alive = self._run(
-            "n5", agents, max_meeting=4, max_rr=10, timeout=240)
+            "n5", agents, max_meeting=4, timeout=240)
         try:
             self.assertTrue(all_exit, f"5-agent 有进程未退出: {alive}")
             self.assertEqual(alive, [])
@@ -92,7 +93,7 @@ class TestNAgents(unittest.TestCase):
         """4-agent 冻结级联：freezing/af 能启动。"""
         agents = ["a", "b", "c", "d"]
         base, bare, all_exit, alive = self._run(
-            "n4c", agents, max_meeting=4, max_rr=10, timeout=300)
+            "n4c", agents, max_meeting=4, timeout=300)
         try:
             self.assertTrue(all_exit)
             # 完整处理验证（用户 9960）
@@ -100,8 +101,8 @@ class TestNAgents(unittest.TestCase):
             types = self._types_seen(bare)
             self.assertIn("message", types, "N=4 应有消息发言")
             self.assertTrue(
-                types.intersection({"freezing", "all-freezing"}),
-                f"N=4 未出现冻结级联: {types}")
+                types.intersection({"freezing", "concluded"}),
+                f"N=4 无冻结/终局: {types}")
         finally:
             shutil.rmtree(base, ignore_errors=True)
 
@@ -109,7 +110,7 @@ class TestNAgents(unittest.TestCase):
         """5-agent 冻结级联：更大规模下级联仍能启动。"""
         agents = ["a", "b", "c", "d", "e"]
         base, bare, all_exit, alive = self._run(
-            "n5c", agents, max_meeting=4, max_rr=12, timeout=360)
+            "n5c", agents, max_meeting=4, timeout=360)
         try:
             self.assertTrue(all_exit)
             # 完整处理验证（用户 9960）
@@ -117,8 +118,8 @@ class TestNAgents(unittest.TestCase):
             types = self._types_seen(bare)
             self.assertIn("message", types, "N=5 应有消息发言")
             self.assertTrue(
-                types.intersection({"freezing", "all-freezing"}),
-                f"N=5 未出现冻结级联: {types}")
+                types.intersection({"freezing", "concluded"}),
+                f"N=5 无冻结/终局: {types}")
         finally:
             shutil.rmtree(base, ignore_errors=True)
 
@@ -127,7 +128,7 @@ class TestNAgents(unittest.TestCase):
         agents = ["a", "b", "c", "d"]
         crash_map = {"a": 0.3}
         base, bare, all_exit, alive = self._run(
-            "n4cr", agents, {}, crash_map, max_meeting=4, max_rr=10, timeout=300)
+            "n4cr", agents, {}, crash_map, max_meeting=4, timeout=300)
         try:
             self.assertTrue(all_exit, f"崩溃+N 有进程未退出: {alive}")
             self.assertEqual(alive, [])

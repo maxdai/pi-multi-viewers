@@ -1,7 +1,7 @@
 """human_viewer 单元测试——V1-V9 补缺（API 清单基准，2026-09-01）。
 
 TestViewer（test_human.py）已覆盖 format_message/incremental/follow，
-本文件补：read_protocol/participants_from_bare/result_path 边界 + main 入口。
+本文件补：read_protocol/participants_from_bare/transcript_path 边界 + main 入口。
 """
 
 import json
@@ -21,8 +21,9 @@ from meeting_core import (aggregate_mode as core_aggregate_mode,
 from meeting_engine import each_agent_messages
 from human_viewer import progress_text
 import meeting_fs
-from human_viewer import (participants_from_bare, result_path,
+from human_viewer import (participants_from_bare,
                           new_messages, format_message, incremental, main)
+from meeting_fs import transcript_path
 
 
 def make_discussion(participants=("a", "b"), rw="b"):
@@ -57,7 +58,7 @@ class TestProtocol(unittest.TestCase):
         try:
             self.assertEqual(meeting_fs.read_protocol(bare)["participants"], ["a", "b"])
             self.assertEqual(participants_from_bare(bare), ["a", "b"])
-            self.assertEqual(result_path(base), f"{base}-result.md")
+            self.assertEqual(transcript_path(base), f"{base}-transcript.md")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -74,8 +75,8 @@ class TestProtocol(unittest.TestCase):
                            check=True, capture_output=True)
             self.assertEqual(meeting_fs.read_protocol(bare), {})
             self.assertIsNone(participants_from_bare(bare))
-            # result_path 是固定位（不依赖 protocol）——路径本身恒定
-            self.assertEqual(result_path(base), f"{base}-result.md")
+            # transcript_path 是固定位（不依赖 protocol）——路径本身恒定
+            self.assertEqual(transcript_path(base), f"{base}-transcript.md")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -225,7 +226,7 @@ class TestProgressText(unittest.TestCase):
                        check=True, capture_output=True)
 
     def test_terms_are_protocol_names(self):
-        """三样观测面用协议术语（meeting / freezing / rr），不用中文译名。"""
+        """两样观测面用协议术语（meeting / freezing），不用中文译名。"""
         tmp, base, bare, w = self._env()
         try:
             self._msg(w, "a", 1, "message", "meeting")
@@ -238,20 +239,6 @@ class TestProgressText(unittest.TestCase):
             self.assertIn("freezing 1/2（b）", txt)  # 冻结集合（用协议名）
             self.assertNotIn("冻结", txt)            # 不出现中文译名
             self.assertNotIn("rr →", txt)            # 非 RR 阶段不显示 rr
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-    def test_rr_position_only_in_rr(self):
-        """RR 阶段显示 `rr → <agent>`（权威实现，取 next 链）。"""
-        tmp, base, bare, w = self._env()
-        try:
-            self._msg(w, "a", 1, "pass", "round-robin", nxt="b")
-            msgs = each_agent_messages(bare, ["a", "b"])
-            lasts = {a: (msgs[a][-1] if msgs[a] else None) for a in ["a", "b"]}
-            mode = core_aggregate_mode(lasts)
-            self.assertEqual(mode, "round-robin")
-            txt = progress_text(bare, ["a", "b"], msgs, lasts, mode, 10)
-            self.assertIn("rr → b", txt)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

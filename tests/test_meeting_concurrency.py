@@ -24,7 +24,7 @@ BASE = "/tmp/meeting-test"
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fake_agent.py")
 
 
-def setup_env(test_dir, agents, stall_timeout=600):
+def setup_env(test_dir, agents, stall_timeout=600, max_meeting=4):
     """创建 bare + work-* clones + 初始提交。返回 (bare_dir, work_dirs)。
 
     work_dirs 含固定 `human` 键 = work-human（helper 设计 §2.1：human 是
@@ -56,7 +56,7 @@ def setup_env(test_dir, agents, stall_timeout=600):
             # 配额固化/stall 等字段读取接线零测试）
             import json
             from start_discussion import gen_protocol
-            proto = gen_protocol("test", agents, 4, 5,
+            proto = gen_protocol("test", agents, max_meeting,
                                  stall_timeout=stall_timeout)
             with open(os.path.join(w, "protocol.json"), "w") as f:
                 json.dump(proto, f)
@@ -107,9 +107,8 @@ def types_at_head(bare):
     return types
 
 
-def spawn_agents(work_dirs, agents, sleep_map, crash_map, max_meeting=4,
-                 max_rr=5):
-    """spawn FakeAgent 进程（v2 双配额）。返回 (procs, logs)。"""
+def spawn_agents(work_dirs, agents, sleep_map, crash_map):
+    """spawn FakeAgent 进程（决策 25：只剩 meeting 配额）。返回 (procs, logs)。"""
     procs = {}
     logs = {}
     for a in agents:
@@ -121,7 +120,7 @@ def spawn_agents(work_dirs, agents, sleep_map, crash_map, max_meeting=4,
         with open(logf, "w") as f:
             p = subprocess.Popen(
                 [sys.executable, SCRIPT, w, a, str(mn), str(mx), str(cr),
-                 str(max_meeting), str(max_rr)],
+                 "4"],
                 stdout=f, stderr=subprocess.STDOUT,
             )
         procs[a] = p
@@ -150,9 +149,9 @@ def assert_processed_complete(tc, bare, base, agents):
     """断言每个 agent 完整处理了其他 agent 的讨论消息（用户 9960/9971）。
 
     processed/<agent>.json = FakeAgent 每次唤醒收到的 meta paths（去重）。
-    断言：其他 agent 的 message/freezing 全部 ∈ processed（讨论核心，必须
-    处理）；允许跳过 pass/concluded（收束尾——自己最后一次响应后他人发的
-    流程消息，协议不唤醒，用户 9971/9982 特例）。
+    断言：其他 agent 的 **message** 全部 ∈ processed（决策 25：只有 message
+    触发唤醒 ⇒ 必须处理）；freezing（"我此刻无话"通知）与 concluded（终局
+    标记）不触发唤醒，不要求被读到。配额耗尽者不再响应 ⇒ 跳过它的断言。
 
     tc: TestCase 实例（用它的 assertEqual/assertTrue）
     """
@@ -170,15 +169,26 @@ def assert_processed_complete(tc, bare, base, agents):
                 t = l.split(":", 1)[1].strip()
                 break
         msgs[f] = t
+    from meeting_fs import read_protocol
+    quota = read_protocol(bare).get("maxMeetingRounds") or 0
     for a in agents:
         pf = os.path.join(base, "processed", f"{a}.json")
         tc.assertTrue(os.path.exists(pf),
                       f"{a} 无 processed 记录（从未被唤醒?）")
         with open(pf) as f:
             rec = set(_json.load(f))
+        # 配额耗尽者不再响应任何新消息（决策 25：配额是硬上限）⇒ 它此后
+        # 的消息不会被处理，属设计内行为——跳过该 agent 的完整处理断言。
+        own_msgs = [f for f in files if f.startswith(a + "/")
+                    and msgs[f] == "message"]
+        if quota and len(own_msgs) >= quota:
+            continue
+        # 决策 25：**只有 message 触发唤醒**（freezing 不吵醒别人）⇒
+        # "必须处理"的只有别人的 message；freezing 是"我此刻无话"的通知，
+        # 不保证被读到（也不该要求读到）。
         others = [f for f in files
                   if not f.startswith(a + "/")
-                  and msgs[f] in ("message", "freezing")]
+                  and msgs[f] == "message"]
         missing = [f for f in others if f not in rec]
         tc.assertEqual(
             missing, [],
@@ -189,10 +199,10 @@ def assert_processed_complete(tc, bare, base, agents):
 class TestConcurrency(unittest.TestCase):
 
     def _run_scenario(self, name, agents, sleep_map, crash_map,
-                      max_meeting=4, max_rr=5, timeout=120):
-        base, bare, work_dirs = setup_env(name, agents)
-        procs, logs = spawn_agents(work_dirs, agents, sleep_map, crash_map,
-                                   max_meeting, max_rr)
+                      max_meeting=4, timeout=120):
+        base, bare, work_dirs = setup_env(name, agents,
+                                              max_meeting=max_meeting)
+        procs, logs = spawn_agents(work_dirs, agents, sleep_map, crash_map)
         all_exit, alive = wait_all(procs, timeout)
         if not all_exit:
             # 超时：终止残留子进程（防泄漏干扰后续测试）
@@ -211,12 +221,12 @@ class TestConcurrency(unittest.TestCase):
         正常走完 freeze 级联 + 收尾。"""
         agents = ["性能", "可读性"]
         base, bare, procs, all_exit, alive = self._run_scenario(
-            "chinese", agents, {}, {}, max_meeting=2, max_rr=5, timeout=90)
+            "chinese", agents, {}, {}, max_meeting=2, timeout=90)
         try:
             self.assertTrue(all_exit, f"进程未退出: {alive}")
-            # 收尾完成：result.md 提交 + 参与者消息都在
-            r = run_git(bare, "show", "HEAD:result.md", check=False)
-            self.assertEqual(r.returncode, 0, "result.md 未提交（讨论未收尾）")
+            # 结束：有终局标记 concluded + 参与者消息都在
+            self.assertIn("concluded", types_at_head(bare),
+                          "无终局标记 concluded（讨论未结束）")
             files = run_git(bare, "ls-tree", "-r", "-z", "--name-only",
                             "HEAD").stdout.rstrip("\0").split("\0")
             from meeting_fs import is_message_file
@@ -241,7 +251,7 @@ class TestConcurrency(unittest.TestCase):
         """场景 1：均衡并发（全体 0.5-3s）——基本并发正确性。"""
         agents = ["a", "b", "c"]
         base, bare, procs, all_exit, alive = self._run_scenario(
-            "balanced", agents, {}, {}, max_meeting=3, max_rr=8)
+            "balanced", agents, {}, {}, max_meeting=3)
         try:
             self.assertTrue(all_exit, f"进程未退出: {alive}")
             # 完整处理验证（用户 9960）：每个 agent 处理了所有其他 agent 的
@@ -257,11 +267,8 @@ class TestConcurrency(unittest.TestCase):
                 self.assertGreaterEqual(len(a_files), 1,
                                         f"{a} 没有任何消息: {a_files}")
             self.assertGreaterEqual(count_messages(bare, agents), 3)
-            # 收尾：result.md 由 responder 写（非兜底代写，审核#3）——
-            # 验证正常收尾路径（fake 内容 >50 字节，不应触发 loop 兜底）
-            r = run_git(bare, "show", "HEAD:result.md", check=False)
-            if r.returncode == 0:
-                self.assertNotIn("兜底代写", r.stdout)
+            self.assertIn("concluded", types_at_head(bare),
+                          "无终局标记 concluded（讨论未结束）")
         finally:
             # 失败保留现场（2026-09-09 制度化）：断言失败/异常传播时
             # sys.exc_info() 非空——保留目录 + fake-*.log 供调试；成功才
@@ -279,7 +286,7 @@ class TestConcurrency(unittest.TestCase):
         agents = ["a", "b", "c"]
         sleep_map = {"a": (0.2, 0.8), "b": (2.0, 4.0), "c": (2.0, 4.0)}
         base, bare, procs, all_exit, alive = self._run_scenario(
-            "fastslow", agents, sleep_map, {}, max_meeting=3, max_rr=10)
+            "fastslow", agents, sleep_map, {}, max_meeting=3)
         try:
             self.assertTrue(all_exit, f"进程未退出: {alive}")
             # 完整处理验证（用户 9960）
@@ -321,7 +328,7 @@ class TestConcurrency(unittest.TestCase):
         agents = ["a", "b", "c"]
         crash_map = {"a": 0.3}
         base, bare, procs, all_exit, alive = self._run_scenario(
-            "crash", agents, {}, crash_map, max_meeting=3, max_rr=8, timeout=220)
+            "crash", agents, {}, crash_map, max_meeting=3, timeout=220)
         try:
             self.assertTrue(all_exit, f"进程未退出: {alive}")
             # 完整处理验证（用户 9960）——注意：crash 场景下崩溃轮次
@@ -352,59 +359,39 @@ class TestConcurrency(unittest.TestCase):
 
 
 class TestStallTakeover(unittest.TestCase):
-    """无进展超时兜底：resultWriter 离线 → 非 rw 接管收尾（P2）。
+    """无进展超时兜底（决策 25：**任一 loop 可写 concluded**）。
 
-    这条路径跨三代继承（agents-meeting-discuss → pi-agents-helper → 本项目，
-    逐字相同），**从未有过测试**——现有测试只断言 `stall_timeout` 参数存在，
-    没有任何行为测试走过这条分支（装置原因：fake_agent 恒用默认 600s，stall
-    在测试里不可达；本轮让 fake_agent 读 protocol 的 stallTimeoutSeconds，
-    与生产 meeting_loop.__main__ 同款）。
+    离线参与者（c 的 loop 从不启动）⇒ 等不到 c 的 freezing ⇒ 全员退场不成立。
+    唯一出路是 stall 兜底：任一存活 loop 在无进展超过 stall_timeout 后
+    pull + 重检无 concluded 才写终局标记。
 
-    验证目标（协议层，无 LLM）：
-    1. **无死锁**：rw 永远不启动，讨论仍能收尾（这正是该分支存在的理由）；
-    2. **产物唯一且有效**：bare HEAD 只有一个 result.md，状态终态 = done；
-    3. **产物确由接管方写**：rw（c）自始至终零 commit。
-
-    不验证"并发接管不双写"——那是毫秒级同轮竞态，确定性测试无法稳定构造
-    （真发生时的兜底见 meeting_engine 该分支注释：push 容错 + 下轮 concluded）。
-
-    **实测观察（本测试首次运行，2026-09-11）**：a 在 15:14:10.675 进入接管
-    分支 → .691 写声明（commit `a/0003`）→ .727 收尾 → .770 concluded →
-    .787 退出；b 晚 1.4 秒（15:14:12.132）只看到 concluded 便退出，
-    **从未进入接管分支**——即"心跳式软仲裁"在正常时序下确实生效
-    （声明推进 HEAD → 对方 stall 累计归零）。bare 历史可见三层分离：
-    `a/0003`（声明）/ `result.md`（产物）/ `a/0004`（concluded 信号）。
+    验证：① 无死锁（a/b 退出）；② 状态终态 = done（有 concluded）；
+    ③ 离线的 c 自始至终零 commit；④ 日志留下"超时兜底"痕迹。
     """
 
-    def test_rw_offline_takeover_converges(self):
-        agents = ["a", "b", "c"]        # rw = 末位 = c（离线）
-        base, bare, wd = setup_env("stall-takeover", agents, stall_timeout=3)
+    def test_stall_writes_concluded(self):
+        agents = ["a", "b", "c"]        # c 离线
+        base, bare, wd = setup_env("stall-takeover", agents, stall_timeout=3,
+                                   max_meeting=1)
         self.addCleanup(shutil.rmtree, base, ignore_errors=True)
-        # 只启动 a、b：c 的 loop 从不启动
         procs, logs = spawn_agents(wd, ["a", "b"],
                                    sleep_map={"a": (0.1, 0.4),
                                               "b": (0.1, 0.4)},
-                                   crash_map={}, max_meeting=1, max_rr=1)
+                                   crash_map={})
         ok, alive = wait_all(procs, timeout=120)
-        self.assertTrue(ok, f"接管未发生——讨论死锁（存活: {alive}）")
-        # 产物唯一 + 状态终态
+        self.assertTrue(ok, f"兜底未发生——讨论死锁（存活: {alive}）")
         from start_discussion import check_status
         self.assertEqual(check_status(base), "done")
-        r = run_git(bare, "show", "HEAD:result.md", check=False)
-        self.assertEqual(r.returncode, 0, "result.md 未进 bare")
-        # 产物确由接管方写：c（rw）自始至终零 commit
+        self.assertIn("concluded", types_at_head(bare))
         r2 = run_git(bare, "ls-tree", "-r", "--name-only", "HEAD")
-        c_files = [f for f in r2.stdout.splitlines()
-                   if f.startswith("c/")]
-        self.assertEqual(c_files, [],
-                         f"离线的 rw 竟然有 commit: {c_files}")
-        # 日志里留下了接管痕迹（可审计）
+        c_files = [f for f in r2.stdout.splitlines() if f.startswith("c/")]
+        self.assertEqual(c_files, [], f"离线的 c 竟然有 commit: {c_files}")
         with open(logs["a"]) as f:
             la = f.read()
         with open(logs["b"]) as f:
             lb = f.read()
-        self.assertTrue("接管" in la or "接管" in lb,
-                        "接管路径未被走到（stall 未触发？）")
+        self.assertTrue("超时兜底" in la or "超时兜底" in lb,
+                        "超时兜底路径未被走到（stall 未触发？）")
 
 
 if __name__ == "__main__":

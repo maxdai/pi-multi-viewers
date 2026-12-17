@@ -2,7 +2,7 @@
  * multi-viewers —— 多视角分析的三个命令（零 LLM 参与；一个扩展单元）
  *
  *   /multi-viewers "<主题>"        prepare → **暂停点弹窗** → start → 预填观看命令
- *   /multi-viewers-finish          status → 确认 → cleanup（摘要留给普通对话）
+ *   /multi-viewers-finish          status → 确认 → cleanup（导出 transcript + 报告）
  *   /multi-viewers-say "<文本>"    插话（human 消息，各视角可见可回应）
  *
  * 为什么不是 prompt：prompt 靠 LLM 逐步执行（跑命令、转述路径、判断失败），
@@ -143,7 +143,7 @@ export default function register(pi: any) {
 
   // ---------------------------------------------------------------- 收尾
   pi.registerCommand("multi-viewers-finish", {
-    description: "收尾：查状态 → 确认 → 清理分析目录（结果留存；摘要走对话）",
+    description: "收尾：查状态 → 确认 → 清理分析目录（导出 transcript + 报告）",
     handler: async (_args: string, ctx: any) => {
       const sid = ctx.sessionManager.getSessionId();
       const st = await runCli(["--status"], ctx.cwd, sid);
@@ -162,17 +162,25 @@ export default function register(pi: any) {
         );
         return;
       }
-      if (state === "stopped") {
-        // 无 result.md（未启动/中断）⇒ 清理**什么都保不住**（`_preserve_result_md`
-        // 无源），删目录 = 丢掉唯一的分析现场（bare 里的全部消息）⇒ 这是**破坏性
-        // 且无产物**的操作：给明确原因 + 一次 confirm 门禁，由用户决定
-        // （2026-10-09 用户拍板：与 done/stalled 同款体验，不要求手敲命令）。
+        // 决策 25：状态只有 running / done / stopped（stalled 已并入 stopped）。
+        // done 与 stopped 都走同一条收尾路径：cleanup 会先把讨论过程导出成
+        // <目录>-transcript.md（脚本、零 LLM）再删目录；报告落盘 -report.txt。
         const dir = grab(st.output, "[dir] ");
-        ctx.ui.notify(
-          "分析已结束但**未生成结果**（状态 stopped）——清理不会留下任何产物" +
-            "（消息与 bare 仓库都会被删除）。",
-          "warning",
-        );
+        if (state === "done") {
+          ctx.ui.notify(
+            `分析已结束（有终局标记 concluded）${dir ? "：" + dir : ""}`,
+            "success",
+          );
+        } else if (state === "stopped") {
+          ctx.ui.notify(
+            "分析未正常结束（状态 stopped：无终局标记、无存活 loop）。" +
+              "清理仍会先把已写出的讨论过程导出为 transcript，再删目录。",
+            "warning",
+          );
+        } else {
+          ctx.ui.notify(`状态 ${state}——没有可收尾的分析。`, "warning");
+          return;
+        }
         if (!dir) {
           ctx.ui.notify(
             "（`--status` 未给出目录，无法安全清理——请显式传目录：`" +
@@ -182,74 +190,28 @@ export default function register(pi: any) {
           return;
         }
         const ok = await ctx.ui.confirm(
-          "确认清理？",
-          `将删除 ${dir}；该分析没有 result.md，清理后不可恢复。`,
+          "确认收尾？",
+          `将清理 ${dir}；讨论过程会导出到 ${dir}-transcript.md，` +
+            `运行报告落盘到 ${dir}-report.txt（导出失败则不删目录）。`,
         );
         if (!ok) {
-          ctx.ui.notify("已取消清理（分析目录保留）。", "info");
+          ctx.ui.notify("已取消收尾（分析目录保留）。", "info");
           return;
         }
         const clean = await runCli(["--cleanup", dir], ctx.cwd, sid);
         if (clean.rc !== 0) {
-          ctx.ui.notify(`清理失败：\n${clean.output}`, "error");
+          ctx.ui.notify(`收尾失败：\n${clean.output}`, "error");
           return;
         }
         ctx.ui.setWidget("multi-viewers", undefined);
         ctx.ui.notify(
-          `${clean.output}\n\n（该分析没有结果文件，无摘要可取。）`,
+          `${clean.output}\n\n讨论过程在 ${dir}-transcript.md —— 直接读它即可` +
+            "（运行状态在 -report.txt）。",
           "success",
         );
-        return;
-      }
-      if (state !== "done" && state !== "stalled") {
-        ctx.ui.notify(`状态 ${state}——没有可收尾的分析。`, "warning");
-        return;
-      }
+      },
+    });
 
-      // done 与 stalled 并流（评审 P1）：stalled = 无存活 loop 的静止态，
-      // 此时若照 running 处理，用户会等一个**永远不会到来**的收尾。
-      // 两者差别只在文案：done 的结果已落盘；stalled 的结果**尚未**生成
-      // （保存在收尾/清理时触发），故不复用 done 的路径文案（评审 P2）。
-      if (state === "done") {
-        const result = grab(st.output, "[result] ");
-        ctx.ui.notify(
-          `分析已完成，结果：${result ?? "(--status 未给出 result 路径)"}`,
-          "success",
-        );
-      } else {
-        ctx.ui.notify(
-          "分析停在未收尾状态（状态 stalled：没有存活的 loop，也没有 concluded）。" +
-            "可以清理——清理会先保存结果、打印分析报告，再删目录。",
-          "warning",
-        );
-      }
-
-      const ok = await ctx.ui.confirm(
-        "确认收尾？",
-        "将清理分析目录；结果会保存到 `<分析目录>-result.md`，" +
-          "清理时还会打印并落盘一份报告（<分析目录>-report.txt）。",
-      );
-      if (!ok) {
-        ctx.ui.notify("已取消收尾（分析目录保留）。", "info");
-        return;
-      }
-      // 目录来自 `--status` 的 [dir] 标记：显式传 ⇒ 不依赖 sid、命令可复制
-      const dir = grab(st.output, "[dir] ");
-      const clean = await runCli(
-        dir ? ["--cleanup", dir] : ["--cleanup"], ctx.cwd, sid,
-      );
-      if (clean.rc !== 0) {
-        ctx.ui.notify(`收尾失败：\n${clean.output}`, "error");
-        return;
-      }
-      // 收尾成功 → 清掉常驻面板（否则留下一行指向已删除目录的观看命令）。
-      ctx.ui.setWidget("multi-viewers", undefined);
-      ctx.ui.notify(
-        `${clean.output}\n\n要摘要就在对话里说一声（主 pi 读该 result.md 即可）。`,
-        "success",
-      );
-    },
-  });
 
   // ---------------------------------------------------------------- 插话
   pi.registerCommand("multi-viewers-say", {

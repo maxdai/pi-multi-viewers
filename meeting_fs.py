@@ -23,14 +23,9 @@ from datetime import datetime, timezone
 # 产品级常量（跨模块的单一约定）
 # ---------------------------------------------------------------
 
-# 收尾产物的文件名。**单一来源**：engine（写/校验/提交）、loop（保存副本）、
-# viewer（done 判据）、start_discussion（状态检查）、--report（提示）都引用它
-# ——曾是 8 处字面量，产品级核心约定却没有家（e2e15 自审 S1）。
-RESULT_MD = "result.md"
-
 # 定向摘要模式（决策 24）的两个文件名。**单一来源**：meeting_loop（生成/使用）、
 # start_discussion（setup 生成 → 失败时改回 forkMode）、observability（报告取数）
-# 三处引用它——文件名属于"产品级核心约定"，与 RESULT_MD 同理。
+# 三处引用它。
 COMPACT_BASE_NAME = "context-base.jsonl"   # pi compact 过的副本（= fork 源的源）
 COMPACT_BASE_STATS = "context-base.json"   # 摘要/窗口规模的记账（报告读它）
 
@@ -46,28 +41,17 @@ COMPACT_BASE_STATS = "context-base.json"   # 摘要/窗口规模的记账（报�
 DEFAULT_SUMMARY_FRONT_TOKENS = 80000
 SUMMARY_KEEP_TAIL_TOKENS = 20000
 
-# result.md 的**有效性阈值**（字节）：存在但小于它 → 视为未生成（LLM 可能
-# 写空文件/仅 frontmatter——只查存在性会退化为空提交，审核 A2）。
-RESULT_MD_MIN_BYTES = 50
+def transcript_path(base):
+    """transcript（讨论过程）的固定落盘位（`<分析目录>-transcript.md`）。
 
-
-def result_path(base):
-    """result.md 的固定位（`<分析目录>-result.md`）。
-
-    **与 RESULT_MD 同家**（e2e16 F3）：S1 把"文件叫什么/多大算有效"收进本
-    模块，但拼路径留在 viewer —— 组合层（start_discussion 的 `--status`
-    打印 `[result]`）为拼字符串 import 展示模块，职责颠倒。路径规则是
-    产物契约的一部分，归 fs。
-
-    resultWriter 的 loop 退出（concluded）时保存到该位置，cleanup 兜底再存
-    一次；权威单一事实源是 bare 的 `HEAD:result.md`。调用方**无需**推
-    resultWriter 是谁、也不必进 work 子目录——分析目录删除后该文件仍在。
+    决策 25：过程是一等产物 —— `--cleanup` 用脚本从 bare 导出（零 LLM），
+    与 `-report.txt`（运行状态）同级存放；导出失败 ⇒ **不删目录**（响亮报错）。
     """
-    return f"{base}-{RESULT_MD}"
+    return f"{base}-transcript.md"
 
 
 def report_path(base):
-    """分析报告的固定落盘位（`<分析目录>-report.txt`，与 result.md 同级）。
+    """分析报告的固定落盘位（`<分析目录>-report.txt`，与 transcript 同级）。
 
     报告原本只在 `--cleanup` 时往终端打一次，目录一删就再也拿不到——复盘
     （时长口径、配额、provider 失败这类）时无据可查（用户 2026-09-25 复盘
@@ -80,7 +64,6 @@ def report_path(base):
 # CLI default、engine 签名默认、observability 的兜底读取都引用这里
 # （此前 10/7 在三处各写一遍，改一处不改另一处就会漂移）。
 DEFAULT_MAX_MEETING = 15   # meeting 阶段**每 agent** 发言配额
-DEFAULT_MAX_RR = 7         # RR 阶段轮次配额
 # 无进展超时兜底（秒）——同上（engine/fake_agent 的签名默认与 CLI default 同源）。
 DEFAULT_STALL_TIMEOUT = 600
 
@@ -117,7 +100,6 @@ DEFAULT_FORK_MODE = "summary"
 
 STARTUP_DEFAULTS = {            # 键名 → 内置默认（引用上方常量，不重复字面量）
     "max-meeting": DEFAULT_MAX_MEETING,
-    "max-rr": DEFAULT_MAX_RR,
     "stall-timeout": DEFAULT_STALL_TIMEOUT,
     # 定向摘要（forkMode=summary）的前部规模：越大 = 更多历史被摘要覆盖、
     # 也更贵（摘要器要通读这么多）；越小 = 更多更早条目被丢弃。
@@ -807,7 +789,7 @@ def list_new_messages(workdir, since_ref):
 
 
 def new_messages_with_meta(workdir, since_ref, me=None):
-    """新消息（带元数据）：path / from / to / stale。
+    """新消息（带元数据）：path / from / to / type / seen_at / stale。
 
     阶段 4：seen_at 陈旧检测（设计文档 3.3）——对每条消息标注
     "该消息的 seen_at 之后是否有更新"（git diff --name-only seen_at..HEAD 非空 = 陈旧）。
@@ -816,7 +798,7 @@ def new_messages_with_meta(workdir, since_ref, me=None):
     不列自己刚 commit 的消息，避免 prompt 噪音 + token 浪费；触发判定
     本身已过滤 from==me，不受影响；list_new_messages 保持全量语义）。
     since_ref: 读取点（git ref）
-    返回: list[dict]：{path, from, to, seen_at, stale}
+    返回: list[dict]：{path, from, to, type, seen_at, stale}
     """
     paths = list_new_messages(workdir, since_ref)
     result = []
@@ -845,6 +827,7 @@ def new_messages_with_meta(workdir, since_ref, me=None):
             "path": p,
             "from": fm.get("from", p.split("/")[0]),
             "to": fm.get("to", "all"),
+            "type": fm.get("type"),
             "seen_at": seen,
             "stale": stale,
         })
@@ -1643,29 +1626,6 @@ def build_bootstrap(out_path, cwd, session_id=None):
     _registry_log(sid, out_path, cwd)
     return out_path, None
 
-def preserve_result_md(base):
-    """保存 result.md：从 bare git 历史复制到父级目录（T2 合并，e2e7 评审）。
-
-    两个触发点共享本实现（此前 start_discussion/meeting_loop 各一份，
-    日志格式/import 方式/边界处理三处漂移）：
-      - resultWriter loop 退出（收尾完成时保存）
-      - cleanup（清理前兜底保存）
-    命名 <base目录名>-result.md（与讨论目录同级）。
-    result.md 权威位置 = bare git 历史；无 result.md → 跳过（不报错）。
-    返回保存路径或 None。
-    """
-    bare = bare_of_base(base)
-    if not os.path.isdir(bare):
-        return None
-    r = run_git(bare, "show", "HEAD:result.md", check=False)
-    if r.returncode != 0 or not r.stdout.strip():
-        return None
-    base_name = os.path.basename(base.rstrip("/")) or "discussion"
-    dest = os.path.join(os.path.dirname(base.rstrip("/")) or ".",
-                        f"{base_name}-result.md")
-    with open(dest, "w") as f:
-        f.write(r.stdout)
-    return dest
 
 # 边界条目类型（显式标记"本轮分析起点"）：边界之后的条目才是本次分析的
 # 运行事实。消费者：`--report` 的 LLM 段（不数 fork 携带的历史 usage）。

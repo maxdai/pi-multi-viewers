@@ -37,18 +37,13 @@ from meeting_core import (
     frozen_agents,
     meeting_speak_count,
 )
-from meeting_engine import (each_agent_last, each_agent_messages,
-                            rr_next_speaker)
+from meeting_engine import each_agent_last, each_agent_messages
 
 
 def participants_from_bare(bare):
     """参与者列表（单一事实源 = bare HEAD 的 protocol.json）。"""
     return meeting_fs.read_protocol(bare).get("participants") or None
 
-
-# result_path 的实现已迁 meeting_fs（与 RESULT_MD 同家，e2e16 F3）；
-# 本模块保留同名引用，既有的 `human_viewer.result_path` 调用方零改动。
-result_path = meeting_fs.result_path
 
 
 def new_messages(bare, since):
@@ -86,35 +81,66 @@ def format_message(path, content):
 
 
 def is_finished(bare, agents, mode=None):
-    """分析是否**收尾完成**（`--wait`/viewer/`--status` 共用的唯一判据）。
+    """分析是否**结束**（`--wait`/viewer/`--status` 共用的唯一判据）。
 
-    定义 = `concluded`（状态机聚合）**且** result.md 已进 bare 且有效。
-
-    为什么两条件：`concluded` 是协议信号、result.md 是产物——只认 concluded
-    会在产物落盘前先报"已结束"并打印尚不存在的路径（§3.5-P5 实测分叉）；
-    只认 result.md 则无法区分"收尾进行中"与"收尾中断（stalled）"。
+    定义（决策 25）= 有终局标记：任一参与者最后一条消息 type == concluded
+    （loop 确定性写；不再看 result.md —— result 已取消）。
     为什么落 viewer：它是唯一增量实现的持有者，也是观察端判据的家。
     """
     if mode is None:
-        # 经 engine.each_agent_last（它把最后一条规范化成 {type, mode, next}
-        # ——缺字段补 None）；直接传原始 frontmatter 会在 core 里 KeyError
-        # （core 用 v["mode"] 按契约取值，不猜缺字段）
         mode = core_aggregate_mode(each_agent_last(bare, agents))
-    if mode != meeting_core.M_CONCLUDED:
-        return False
-    content = git_show(bare, "HEAD", meeting_fs.RESULT_MD)
-    return bool(content) and len(content) > meeting_fs.RESULT_MD_MIN_BYTES
+    return mode == meeting_core.M_CONCLUDED
+
+
+def render_transcript(base, bare=None):
+    """transcript 文本（决策 25 一等产物）：头部 + 索引 + 逐条消息。
+
+    纯脚本（**零 LLM**）——消息来源 = bare（唯一事实源）；逐条格式复用
+    format_message（同一实现）；**不含**【状态】行（运行状态看 -report.txt）。
+    由 `--cleanup` 导出为 `<分析目录>-transcript.md`（主 pi 之后直接 read 它）。
+    """
+    bare = bare or meeting_fs.bare_of_base(base)
+    if os.path.isdir(bare):
+        proto = meeting_fs.read_protocol(bare) or {}
+        items = []
+        for commit, path in new_messages(bare, None):
+            content = git_show(bare, commit, path)
+            if content is None:
+                continue
+            fm = parse_frontmatter(content) or {}
+            items.append((path, fm, format_message(path, content)))
+    else:
+        proto, items = {}, []
+    agents = proto.get("participants") or []
+    topic = (proto.get("topic") or "").strip()
+    out = ["# 讨论过程（transcript）", ""]
+    out.append(f"- 主题：{topic or '（无）'}")
+    out.append(f"- 参与人：{'、'.join(agents)}")
+    out.append(f"- 消息数：{len(items)}")
+    out.append("")
+    out.append("## 索引")
+    for path, fm, _ in items:
+        line = f"- [{path}] {fm.get('from', '?')} ({fm.get('type', '?')})"
+        if fm.get("summary"):
+            line += f" · {fm['summary']}"
+        out.append(line)
+    out.append("")
+    out.append("## 全文")
+    for _, _, s2 in items:
+        if s2:
+            out.append(s2)
+    return "\n".join(out) + "\n"
 
 
 def incremental(bare, agents, since, max_meeting=None):
     """单次增量读取。
 
     返回: (mode, lines: list[str], head, done, progress)
-    - mode: 当前聚合 mode（meeting/all-freezing/round-robin/concluded）
+    - mode: 当前聚合 mode（meeting / concluded；决策 25 只有两层）
     - lines: 新消息展示行（旧→新）
     - head: 当前 HEAD
-    - done: 分析是否已收尾（concluded 且 result.md 有效）
-    - progress: 进度行文本（三样观测面，见 progress_text）
+    - done: 分析是否结束（有终局标记 concluded）
+    - progress: 进度行文本（两样观测面，见 progress_text）
 
     **单次读取**：一次 each_agent_messages → 派生 mode 与全部三样观测面
     （mode 判定、freezing 集合、meeting 配额），不重复读 bare。
@@ -138,23 +164,20 @@ def incremental(bare, agents, since, max_meeting=None):
 def progress_text(bare, agents, msgs, lasts, mode, max_meeting=None):
     """进度行：三样观测面（**状态名一律用协议术语**，不翻译）。
 
-    形态：`meeting 7/10 · 6/10 ｜ freezing 2/3（性能、简单）｜ rr → 简单`
+    形态：`meeting 7/10 · 6/10 ｜ freezing 2/3（性能、简单）`
 
     - `meeting`：配额消耗/上限（`meeting_core.meeting_speak_count` 口径
-      ——"mode:meeting 且 type:message"的发言轮；上限来自 protocol，
-      调用方传入；未传则只显示消耗数）。
+      ——"type:message"的发言轮；上限来自 protocol，调用方传入；
+      未传则只显示消耗数）。
     - `freezing`：已冻结数/总数（`meeting_core.frozen_agents`）。
-    - `rr`：RR 阶段轮到谁（**权威实现** `rr_next_speaker`；仅
-      round-robin 阶段出现）。
+    （决策 25：删 RR/pass 后不再有 `rr → <下一位>`。）
 
     **为什么用协议术语而非中文**（用户 2026-09-11）：状态名是协议的
-    一等概念（`meeting`/`freezing`/`round-robin`），翻译成中文会引入
-    第二套命名（"冻结"到底指 freezing 还是 all-freezing？）——协议名
-    在代码、消息 frontmatter、`--report`、viewer 里只有一个说法。
+    一等概念（`meeting`/`freezing`），翻译成中文会引入第二套命名——
+    协议名在代码、消息 frontmatter、`--report`、viewer 里只有一个说法。
 
-    判定全部复用 core/engine 的单一实现（与 `--report` 同一份），
-    且共用调用方已读的 msgs——**零新增 bare 读取**；仅 rr 位置在
-    RR 阶段调权威实现（需要读 HEAD 的文件列表，属必要成本）。
+    判定全部复用 core 的单一实现（与 `--report` 同一份），且共用
+    调用方已读的 msgs——**零新增 bare 读取**。
     """
     types = {a: (lasts[a].get("type") if lasts[a] else None) for a in agents}
     parts = []
@@ -165,8 +188,6 @@ def progress_text(bare, agents, msgs, lasts, mode, max_meeting=None):
     frozen = frozen_agents(agents, types)
     parts.append(f"freezing {len(frozen)}/{len(agents)}"
                  + (f"（{'、'.join(frozen)}）" if frozen else ""))
-    if mode == meeting_core.M_ROUND_ROBIN:
-        parts.append(f"rr → {rr_next_speaker(bare, agents) or '（未定）'}")
     return " ｜ ".join(parts)
 
 
@@ -201,7 +222,7 @@ def follow(base, bare, agents, max_meeting=None,
            poll_interval=OBSERVER_POLL_INTERVAL):
     """--follow：循环展示（tail -f 式）直到分析结束。
 
-    状态名用协议术语（`【状态】meeting` / `all-freezing` / `round-robin`
+    状态名用协议术语（`【状态】meeting` / `concluded`；决策 25 只有两层）
     / `concluded`）；进度行见 progress_text。
     """
     since = _read_cursor(base)
@@ -213,7 +234,7 @@ def follow(base, bare, agents, max_meeting=None,
         if mode != last_mode:
             print(f"【状态】{mode}", flush=True)
             last_mode = mode
-        # 进度行只在**变化时**打印（每轮都打会刷屏；冻结/配额/RR 位
+        # 进度行只在**变化时**打印（每轮都打会刷屏；冻结/配额
         # 置在两次消息之间本就不变）
         if progress != last_progress:
             print(f"【进度】{progress}", flush=True)
@@ -231,8 +252,7 @@ def follow(base, bare, agents, max_meeting=None,
             head2 = git_head(bare)
             if head2 != since:
                 _write_cursor(base, head2)
-            print(f"【分析已结束】result.md: {result_path(base)}",
-                  flush=True)
+            print("【分析已结束】", flush=True)
             _print_report(base)
             return
         time.sleep(poll_interval)
@@ -297,8 +317,7 @@ def main():
         for s in lines:
             print(s, flush=True)
         if done:
-            print(f"【分析已结束】result.md: {result_path(base)}",
-                  flush=True)
+            print("【分析已结束】", flush=True)
     return 0
 
 

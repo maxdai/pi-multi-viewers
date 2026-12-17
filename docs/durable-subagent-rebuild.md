@@ -40,7 +40,7 @@
 | 崩溃恢复 | open 时 `running` → `pending`、`waiting` 保持、重新评估 `completing`/`failFast` | `spec.md:610-612` |
 | human 插话 | `submit({ whenBusy: "steer" })` + `watch()` / `viewState()`；**submission 会 resume 调度** | `README.md` "Busy Conversations"；`src/harness/harness.ts:199` |
 | 时间（stall 超时等） | `now?: () => number` **宿主注入**；**条目里没有时间戳** | `harness.ts:179`；`src/types.ts` `EntryRecord` |
-| 收尾 result.md | 写文件（工具）或 doc | — |
+| 过程导出 transcript（决策 25） | 宿主侧脚本从存储导出（零 LLM） | — |
 | 自带工具集 | `CodingTools` = read/write/edit/bash（"nothing installs it automatically"） | `src/tools/index.ts:19` |
 
 ## 3. 会失去 / 会变弱（已核到最窄口径）

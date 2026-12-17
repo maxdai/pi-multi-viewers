@@ -644,8 +644,8 @@ class TestSpecSetup(unittest.TestCase):
             # protocol.json participants + rw
             proto = json.load(open(os.path.join(base, "work-a/protocol.json")))
             self.assertEqual(proto["participants"], ["a", "b", "c"])
-            self.assertEqual(proto["resultWriter"], "c")
-            # .pi/settings.json 屏蔽已移除（fork-only 后无 pi 进程读 work
+            # 决策 25：无 resultWriter（result.md 取消）
+            self.assertNotIn("resultWriter", proto)
             # 内项目级 settings；用户 2026-09-09 判定）
             self.assertFalse(os.path.exists(
                 os.path.join(base, "work-a/.pi/settings.json")))

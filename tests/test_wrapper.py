@@ -357,8 +357,8 @@ class TestCommandFormMatrix(unittest.TestCase):
         (["--say", "文本"], "none", 1, "未找到本 session 的分析目录", None),
         (["--say", "{dir}", "文本"], "none", 1, "目录不存在", None),
         # ---- --wait（stopped 环境立即返回，不阻塞）----
-        (["--wait", "{dir}"], "env_decoy", 1, "未在运行且未收尾", None),
-        (["--wait"], "env", 1, "未在运行且未收尾", None),
+        (["--wait", "{dir}"], "env_decoy", 1, "未在运行且未结束", None),
+        (["--wait"], "env", 1, "未在运行且未结束", None),
         (["--wait"], "none", 1, "未找到本 session 的分析目录", None),
         (["--wait", "{dir}"], "none", 1, "目录不存在", None),
         # ---- --set-default（启动参数默认值；跑在重定向的 agent 目录里）----
@@ -366,8 +366,8 @@ class TestCommandFormMatrix(unittest.TestCase):
         (["--set-default", "max-meeting", "20"], "cfg", 0, "max-meeting = 20",
          "config_written"),
         (["--set-default", "bogus", "1"], "cfg", 1, "未知的键", None),
-        (["--set-default", "max-rr", "0"], "cfg", 1, "需要 ≥1", None),
-        (["--set-default", "max-rr", "abc"], "cfg", 1, "需要整数", None),
+        (["--set-default", "max-meeting", "0"], "cfg", 1, "需要 ≥1", None),
+        (["--set-default", "max-meeting", "abc"], "cfg", 1, "需要整数", None),
         (["--set-default", "max-meeting"], "cfg", 1, "用法:", None),
         # ---- --cleanup（破坏性操作：副作用必须断言）----
         (["--cleanup", "{dir}"], "env_decoy", 0, "已删除目录", "dir_gone"),

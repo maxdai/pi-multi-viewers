@@ -5,10 +5,17 @@
 
 ## 项目目的
 
-pi-agents-helper（多方讨论达成共识）的平行第四代：**多视角协同分析**。
+pi-agents-helper（多方讨论达成共识）的平行第四代：**多视角协同分析**（缩写 pmv）。
 把主 pi session **fork** 成 N 个视角 agent（人物/开发准则等稳定视角），
-各带视角任务书，在 meeting 协议下交锋、修正、收敛。与 pi-agents-helper
+各带视角任务书，在 meeting 协议下交锋/修正。与 pi-agents-helper
 共享 meeting 协议核心（core/fs/engine），独立演化、互不依赖。
+
+**决策 25（2026-11，产品重定位「过程 > result」）**：只留 meeting 阶段（无 RR/`pass`/
+`all-freezing`/`result.md`/`resultWriter`）；`freezing` 可恢复（"我此刻无话"）；
+触发 = 有别人的新 `message`；终局 = 全员 freezing 且都读到最新（或配额尽）；
+终局标记 `concluded`（starter 写；stall 兜底任一 loop 写）；cleanup **脚本**导出
+`<base>-transcript.md`（失败不删目录）+ `-report.txt`（fail-open）；状态 4 态
+（`not-exists`/`running`/`done`/`stopped`）。全文见 `docs/design.md` 决策 25。
 
 ## 架构（fork-only，唯一模式）
 
@@ -28,7 +35,7 @@ human_sayer.py       【human 通道】插话命令（单次/stdin/交互 -i）
 scripts/mv.sh        稳定入口 shim（exec mv_cli.py；路径被 prompt/README 引用）
 scripts/pi-probe.sh  LLM 探针（跑 pi + 登记新 session → 残留检查器可追溯）
 scripts/check-residue.sh  残留检查（session/进程/目录三类；增删 scripts/ 时同步本节）
-scripts/archive-result.sh  归档 result.md（机械部分：逐字复制+校验/存档头骨架/索引行/删源副本）
+scripts/archive-result.sh  归档分析文本（机械部分：逐字复制+校验/存档头骨架/索引行/删源副本）
 mv_cli.py            命令行实现（prepare/start/status/report/wait/cleanup/view/say/viewers/
                      set-viewer/set-default）
 extensions/multi-viewers/  【单一扩展单元】index.ts = 四命令 + 一个 `user_bash` 宏；
@@ -45,7 +52,7 @@ package.json         npm 包 pi-multi-viewers（pi.prompts 注册；**版本号�
 templates/           AGENTS.md.tpl / agent.md.tpl / gitignore.tpl / spec-readme.md.tpl
 viewers/             示例视角（效率/简单/铁律——仅是形态示例，视角内容由用户按需自定）
 docs/examples/first-experiment/  首次实验存档（机制验证 + 模板原型 + 真实消息）
-docs/reviews/        自我审阅存档（多视角自审 result.md 原文 + 索引/口径说明）
+docs/reviews/        自我审阅存档（多视角自审报告原文 + 索引/口径说明）
 tests/               测试（unittest discover tests）
 ```
 
@@ -56,7 +63,7 @@ tests/               测试（unittest discover tests）
    - 切换叙事（2 对"停止旧任务 → 新任务说明"对话）注入在 fork 源尾部——切断历史叙事惯性；主题取自 `protocol.json.topic`（**不**二次解析 question.md）
    - `--name` 是显示名 label（session_info entry），不劫持 id（id 归机制=UUID，名字归人）；规模/口径见 `docs/design.md`
 2. **cwd = 主项目**（forkCwd）：agent 直接读项目文件；work_dir 仅消息交换
-   区，prompt 中所有路径**绝对化**（msg_path/meta/result.md）
+   区，prompt 中所有路径**绝对化**（msg_path / meta 路径）
 3. **协议注入**：work-X/AGENTS.md（讨论协议）不在主项目祖先链上，pi 不会
    自动发现——wake_llm 无条件 `--append-system-prompt` 注入（视角 prompt_file
    同理）。e2e 曾暴露缺口：无注入时靠模型能力偶尔跑通，非设计保证
@@ -100,14 +107,15 @@ session 形态**上都落在关键路径上（loop 等进程退出才继续）�
 **viewers/ 分支约定**：spec 的 `agents/` 目录存在 = 显式模式（优先）；
 不存在 → 项目 cwd 的 `viewers/*.md` 发现（文件名即 agent 名：中文合法，
 禁路径分隔符/空白/human/≤32；**文件名是 agent 名唯一来源**——视角文件只写
-视角内容，身份/参与者/消息格式由脚本注入；文件名排序定 starter/RR/
-resultWriter）；两者皆无 → 明确报错。**meeting 至少 2 个 LLM agents**
+视角内容，身份/参与者/消息格式由脚本注入；文件名排序定 participants
+顺序——首位 = starter，写终局标记 `concluded`）；两者皆无 → 明确报错。
+**meeting 至少 2 个 LLM agents**
 （0/1 个视角拒绝启动）。**空视角任务书拒绝启动**（纯空白 = 无 lenses 的
 agent，会让多视角退化成同名随机视角——静默退化）。
 
 **核心不变式**：状态机只在 `meeting_engine.agent_loop` 一份；fake_agent 与
-meeting_loop 通过注入 responder 复用。human 插话不改变状态机——只在
-判定函数的**输入过滤**与**配额增量**两处扩展（沿用 pi-agents-helper）。
+meeting_loop 通过注入 responder 复用。human 插话**不参与**判定与配额
+（决策 25：human 不在 participants，判定天然看不到它；`--say` 通道代码保留）。
 
 
 ## 开发铁律（每次修改代码后必核验三条，用户要求 2026-08-09）
@@ -154,11 +162,11 @@ loop、状态从 git 共享事实推导、单一事实源 = protocol.json、无�
   协议/视角模板原型（措辞经实验验证）、三条真实消息（可作 loop 测试 fixture）
 - `docs/test-methodology.md`：测试方法条目仓库（制度、具体方法与历史实例）
 - `docs/release.md`：发版与安装的操作细节（核验链、registry 判据、安装路径）
-- `docs/reviews/`：**自我审阅存档**——本项目用多视角机制审阅自身实现的 result.md
-  原文（每份带来源说明与修复 commit；索引与口径见该目录 README）
-- 上游设计文档：`../pi-agents-helper/docs/pi-helper-design.md`（共享协议
-  核心的行为定义——信息层/流程层分离、配额语义、状态机推演对本项目
-  同样有效）
+- `docs/reviews/`：**自我审阅存档**——本项目用多视角机制审阅自身实现的报告原文
+  （决策 25 前为 `result.md`；每份带来源说明与修复 commit；索引与口径见该目录 README）
+- 上游设计文档：`../pi-agents-helper/docs/pi-helper-design.md`（信息层/流程层
+  分离、配额语义、状态机推演见决策 25 之前的共同底本；现行流程以
+  `docs/design.md` 决策 25 为准）
 
 ## 测试工程的一条硬要求（完整方法论见 docs/test-methodology.md）
 

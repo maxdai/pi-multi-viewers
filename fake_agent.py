@@ -10,7 +10,7 @@
 掩盖了真实路径缺陷（LLM 漏 next → 卡死）。现在与真实 LLM 职责一致。
 
 用法：python3 fake_agent.py <workdir> <agent> <min_sleep> <max_sleep> <crash_rate>
-       <max_meeting_rounds> <max_rr_rounds>
+       <max_meeting_rounds>
 """
 
 import os
@@ -58,47 +58,23 @@ def record_processed(workdir, agent, meta):
 
 def make_responder(min_sleep, max_sleep, crash_rate):
     """构造"内容 LLM" responder：只写 type + 正文，不写协议字段。"""
-    def responder(workdir, agent, head, meta, is_first, rr_turn, retry,
-                  finalizing=False, finalize_reason="consensus"):
+    def responder(workdir, agent, head, meta, is_first, retry):
         # --- 测试装置：记录收到（prompt 包含）的消息文件（用户 9960）---
         # 模拟 LLM 的"感知"：meta = 本次唤醒读点之后的新消息。
         # 正常流程不记录（仅 FakeAgent 测试用）。
         record_processed(workdir, agent, meta)
         # --- 内容决定（LLM 的判断）---
-        if finalizing:
-            # 收尾指令：resultWriter 写 result.md（双面约束：此时才允许写）
-            result_path = os.path.join(workdir, meeting_fs.RESULT_MD)
-            # 内容 >50 字节（_result_md_valid 阈值，审核#3）——否则恒走
-            # loop 兜底代写，正常收尾路径零验证（fake 与真实 responder 语义不一致）
-            # 文案三分支（review4 L12）：stall 不误标"配额耗尽"
-            if finalize_reason == "consensus":
-                rtxt = "全员 pass，共识达成"
-            elif finalize_reason == "quota":
-                rtxt = "配额耗尽，未完全共识"
-            else:
-                rtxt = "无进展超时（stall），未完全共识"
-            with open(result_path, "w") as f:
-                f.write(f"# 讨论结果\n\n{rtxt}。\n"
-                        f"三方结论一致，无遗留分歧。详细结论见讨论消息。\n")
-            return True
         if retry:
             # 被重试（上次没产出）：无静默铁律，强制表态
-            decision = meeting_core.T_FREEZING if not rr_turn else meeting_core.T_PASS
-        elif rr_turn:
-            # RR 阶段：单向流，只写 pass（无异议回退，留待以后）
-            decision = meeting_core.T_PASS
+            decision = meeting_core.T_FREEZING
         else:
             # meeting 阶段：有内容 → message；无话可说 → freezing。
-            # **首轮例外 = 必写 message**（装置对齐生产，2026-09-12）：真实
-            # wake prompt 对首位发言者的指令是"你是第一位发言者——直接产出
-            # 你的第一条视角分析"，fake 首轮却可能 freezing——语义不符，且
-            # 使"全员首轮 freezing"有 0.35^N 的概率（N=4 时 1.5%）撞上
-            # cascade 测试的 "应有 message" 断言 → 随机红（实测 ~2%/全量跑）。
+            # **首轮例外 = 必写 message**（装置对齐生产，2026-09-12）
             if is_first:
                 decision = meeting_core.T_MESSAGE
             else:
-                decision = meeting_core.T_MESSAGE if random.random() < 0.65 \
-                    else meeting_core.T_FREEZING
+                decision = (meeting_core.T_MESSAGE if random.random() < 0.65
+                            else meeting_core.T_FREEZING)
 
         time.sleep(random.uniform(min_sleep, max_sleep))
         if random.random() < crash_rate:
@@ -120,9 +96,9 @@ def make_responder(min_sleep, max_sleep, crash_rate):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 8:
+    if len(sys.argv) < 7:
         print("用法: fake_agent.py <workdir> <agent> <min_sleep> <max_sleep> "
-              "<crash_rate> <max_meeting_rounds> <max_rr_rounds>")
+              "<crash_rate> <max_meeting_rounds>")
         sys.exit(1)
     workdir, agent = sys.argv[1], sys.argv[2]
     responder = make_responder(float(sys.argv[3]), float(sys.argv[4]),
@@ -134,6 +110,9 @@ if __name__ == "__main__":
     proto = meeting_fs.read_protocol(meeting_fs.bare_of_workdir(workdir))
     if proto.get("stallTimeoutSeconds"):
         stall_timeout = proto["stallTimeoutSeconds"]
+    max_meeting = int(sys.argv[6])
+    if proto.get("maxMeetingRounds"):
+        max_meeting = proto["maxMeetingRounds"]   # 对齐生产：loop 从协议读配额
     agent_loop(workdir, agent, responder,
-               max_meeting=int(sys.argv[6]), max_rr=int(sys.argv[7]),
+               max_meeting=max_meeting,
                stall_timeout=stall_timeout)

@@ -176,7 +176,7 @@ def build_wake_prompt(agent, meta, is_first, state, retry,
     if msg_path:
         lines.append(f"请把你的消息写到: {msg_path}（不要写别的文件名）")
     lines.append(f"当前状态: {state}")
-    lines.append("必须写完整 frontmatter：from（你）、type（message/freezing/pass）、"
+    lines.append("必须写完整 frontmatter：from（你）、type（message/freezing）、"
                  "summary（message 类型必填，一句话概括你说了什么）")
     if meta:
         lines.append("需要读取的新消息：")
@@ -878,32 +878,8 @@ def make_responder(extension_policy, fork_source=None, fork_cwd=None,
 
     LLM 只提供内容（写消息文件），流程（补全字段/commit/push）
     由引擎的 commit_new_files 接管。"""
-    def responder(workdir, agent, head, meta, is_first, rr_turn, retry,
-                  finalizing=False, finalize_reason="consensus"):
-        if finalizing:
-            if finalize_reason == "consensus":
-                reason_txt = "所有参与者已 pass，共识达成"
-            elif finalize_reason == "quota":
-                reason_txt = "达到轮次上限，未完全共识"
-            else:
-                reason_txt = "无进展超时（stall），未完全共识"
-            # fork 模式（cwd=主项目）下“工作区根目录”有歧义——路径必须绝对
-            result_path = os.path.join(workdir, meeting_fs.RESULT_MD)
-            prompt = (f"讨论已收敛（{reason_txt}）。"
-                      f"请写 result.md 到 {result_path}，总结讨论结论。")
-            if retry:
-                prompt = (f"你上一次被唤醒但未生成有效的 result.md。"
-                          f"请现在写 result.md（非空，总结讨论结论）到 {result_path}。")
-            if mem_available_mb() < MIN_MEM_MB:
-                log(agent, "内存不足——抛可恢复异常（不代写 freezing，下轮重试）")
-                raise RecoverableWakeError("内存不足")
-            wake_llm(workdir, agent, prompt, extension_policy,
-                     fork_source=fork_source, fork_cwd=fork_cwd)
-            return True
-        if rr_turn:
-            state = "round-robin（轮到你：写 pass 确认共识，单向流无异议）"
-        else:
-            state = "meeting（有未读新消息，可发言或 freezing）"
+    def responder(workdir, agent, head, meta, is_first, retry):
+        state = "meeting（有未读新消息，可发言或 freezing）"
         # fork 模式（cwd=主项目）下 LLM 不在 workdir——msg_path/meta 必须
         # 绝对路径（legacy 模式下绝对路径同样有效，统一一条路径）
         msg_path = os.path.join(workdir, agent,
@@ -924,19 +900,10 @@ def make_responder(extension_policy, fork_source=None, fork_cwd=None,
     return responder
 
 
-def _preserve_result_md(workdir):
-    """收尾时保存 result.md（薄包装 → meeting_fs.preserve_result_md，
-    T2 合并：与 cleanup 路径共享同一实现）。"""
-    dest = meeting_fs.preserve_result_md(os.path.dirname(workdir))
-    if dest:
-        print(f"[{time.strftime('%H:%M:%S')}] 已保存 result.md → {dest}",
-              flush=True)
-
-
 if __name__ == "__main__":
     if len(sys.argv) < 3:
         print("用法: python3 meeting_loop.py <workdir> <agent> "
-              "[--max-meeting N] [--max-rr N] [--stall-timeout S]"
+              "[--max-meeting N] [--stall-timeout S]"
               " [--extension-policy none|mc-tools|all]")
         sys.exit(1)
     workdir, agent = sys.argv[1], sys.argv[2]
@@ -947,7 +914,8 @@ if __name__ == "__main__":
         i = sys.argv.index("--extension-policy")
         if i + 1 < len(sys.argv):
             extension_policy = sys.argv[i + 1]
-    mm, mr, st = 10, 7, 600
+    mm = meeting_fs.DEFAULT_MAX_MEETING
+    st = meeting_fs.DEFAULT_STALL_TIMEOUT
     # 协议从 **bare HEAD** 读（单一来源 = 共享事实；本地副本 LLM 可改）——
     # 与 engine participants()/check_status 同一原语
     bare = meeting_fs.bare_of_workdir(workdir)
@@ -966,8 +934,6 @@ if __name__ == "__main__":
         sys.exit(1)
     if proto.get("maxMeetingRounds"):
         mm = proto["maxMeetingRounds"]
-    if proto.get("maxRRRounds"):
-        mr = proto["maxRRRounds"]
     if proto.get("stallTimeoutSeconds"):
         st = proto["stallTimeoutSeconds"]
     # （CLI 配额覆盖通道已删——L5：协议是配额唯一事实源，生产无调用方；
@@ -993,9 +959,7 @@ if __name__ == "__main__":
                                   fork_cwd=proto.get("forkCwd") or "",
                                   fork_mode=fork_mode_cfg,
                                   topic=proto.get("topic") or ""),
-                   max_meeting=mm, max_rr=mr, stall_timeout=st)
+                   max_meeting=mm, stall_timeout=st)
     except KeyboardInterrupt:
         log(agent, "被中断")
         sys.exit(130)
-    if agent == proto.get("resultWriter"):
-        _preserve_result_md(workdir)

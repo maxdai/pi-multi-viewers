@@ -804,7 +804,10 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     `all-freezing` 相位 / `concluded`（原义=收尾完成）/ resultWriter。
     `freezing` 保留，语义改成 **"我此刻无话"、可恢复**（删掉"冻结后本阶段不能发言"的锁）：
       · 触发 = 有别人的新 `message`（**`freezing` 不触发**）；每轮二选一 `message` / `freezing`；
-      · 配额只数 `message`（freezing 不计）；配额尽 ⇒ 确定性写一条 freezing；
+      · 配额只数 `message`（freezing 不计）；配额尽 ⇒ 确定性写一条 freezing，
+        **此后不再响应任何新 message**（配额是硬上限）；配额尽者**不再要求
+        "读到最新"**（否则全员配额尽后只能等 stall）；终局标记 `concluded` 由
+        starter 写（单一写者），stall 兜底时任一经 pull 重检无 `concluded` 才写；
       · **终局**（无强制共识）：① 全员最后一条 = freezing **且都读到最新**
         （每人 last 的 `seen_at` 之后没有别人的新 message —— 复用 `stale` 判据）；
         ② 全员配额尽（= ① 的副产品）；③ stall 接管；
@@ -848,7 +851,8 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
 `read_fork_stats` / `_est_tokens` / `_entry_text` / `_shrink_value` /
 `_fold_entry` / `_budget_entries` / `build_fork_source` /
 `append_handoff_turns`，以及同章的引导/回流三函数 `_registry_log` /
-`build_bootstrap` / `preserve_result_md`。
+`build_bootstrap`（`preserve_result_md` 随决策 25 取消；`transcript` 导出在
+`human_viewer.render_transcript` + `start_discussion._export_transcript`）。
 （列举集合须同批对照——文档"列举集合"与实际集合失配是 e2e10 评审发现的
 一类问题；完整制度见 docs/test-methodology.md。）
 满足任一条件时再拆为独立模块（或 `meeting_fork.py`）：

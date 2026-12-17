@@ -381,9 +381,8 @@ console.log("=== /multi-viewers-finish ===");
 {
   scen({
     "out.1":
-      "[status] done\n[dir] /tmp/mv-harness/work/x\n" +
-      "[result] /tmp/mv-harness/work/x-result.md\n",
-    "out.2": "结果已保存到 /tmp/mv-harness/work/x-result.md\n== 分析报告 ==\n提交 5\n",
+      "[status] done\n[dir] /tmp/mv-harness/work/x\n",
+    "out.2": "已保存 transcript → /tmp/mv-harness/work/x-transcript.md\n",
   });
   const calls: Call[] = [];
   await FIN.handler("", mockCtx(calls, true));
@@ -392,7 +391,7 @@ console.log("=== /multi-viewers-finish ===");
     eq(kinds(calls), ["notify:success", "confirm", "setWidget", "notify:success"]),
     calls,
   );
-  check("done 文案含 result 路径", String(calls[0].args).includes("x-result.md"), calls[0].args);
+  check("done 文案含目录", String(calls[0].args).includes("/tmp/mv-harness/work/x"), calls[0].args);
   // 新契约：拿到 [dir] ⇒ cleanup **显式传目录**（不依赖 sid、命令可复制）
   const cleanCall = cliCalls().find((c) => c.argv.includes("--cleanup"));
   check(
@@ -411,9 +410,9 @@ console.log("=== /multi-viewers-finish ===");
   {
     const last = [...calls].reverse().find((c) => c.kind.startsWith("notify"))!;
     check(
-      "cleanup 恰好一次，输出原样转达（含保存路径）",
+      "cleanup 恰好一次，输出原样转达（含 transcript 路径提示）",
       cliCalls().filter((c) => c.argv.includes("--cleanup")).length === 1 &&
-        String(last.args).includes("结果已保存到"),
+        String(last.args).includes("x-transcript.md"),
       calls,
     );
   }
@@ -421,7 +420,7 @@ console.log("=== /multi-viewers-finish ===");
 {
   // 场景 ④：cleanup 自身失败
   scen({
-    "out.1": "[status] done\n[result] /tmp/mv-harness/work/y-result.md\n",
+      "out.1": "[status] done\n[dir] /tmp/mv-harness/work/y\n",
     "out.2": "错误: 清理失败\n",
     "rc.2": 1,
   });
@@ -434,7 +433,7 @@ console.log("=== /multi-viewers-finish ===");
   );
 }
 {
-  scen({ "out.1": "[status] done\n[result] /tmp/mv-harness/work/y-result.md\n" });
+    scen({ "out.1": "[status] done\n[dir] /tmp/mv-harness/work/y\n" });
   const calls: Call[] = [];
   await FIN.handler("", mockCtx(calls, false));
   check(
@@ -444,26 +443,7 @@ console.log("=== /multi-viewers-finish ===");
   );
 }
 {
-  // stalled：并流进 done 路径，但文案不得复用 done 的 result 文案（P1/P2）
-  scen({ "out.1": "[status] stalled\n", "out.2": "结果已保存到 /tmp/mv-harness/work/z-result.md\n" });
-  const calls: Call[] = [];
-  await FIN.handler("", mockCtx(calls, true));
-  check(
-    "stalled → warning→confirm→cleanup→清面板→success（不等死）",
-    eq(kinds(calls), ["notify:warning", "confirm", "setWidget", "notify:success"]),
-    calls,
-  );
-  const warn = String(calls[0].args);
-  check(
-    "stalled 文案不含 done 的 fallback 文本",
-    !warn.includes("未找到 result 路径") && !warn.includes("(--status 未给出") && !warn.includes("?"),
-    warn,
-  );
-  check("stalled 文案说明结果将在清理时保存/打印", warn.includes("清理会先保存结果"), warn);
-  check("stalled 也只在确认后 cleanup 一次", cliCalls().filter((c) => c.argv.includes("--cleanup")).length === 1, cliCalls());
-}
-{
-  // stopped = 无 result.md（未启动/中断）⇒ 清理什么都保不住：给原因 + confirm 门禁
+  // stopped = 无终局标记且无存活 loop（未启动/中断）⇒ warning + confirm 门禁
   scen({ "out.1": "[status] stopped\n[dir] /tmp/mv-harness/work/s\n", "out.2": "已删除 x\n" });
   const calls: Call[] = [];
   await FIN.handler("", mockCtx(calls, true));
@@ -473,7 +453,7 @@ console.log("=== /multi-viewers-finish ===");
     calls,
   );
   const warn = String(calls[0].args);
-  check("stopped 文案说明清理不留产物", warn.includes("不会留下任何产物"), warn);
+  check("stopped 文案说明已写出的过程仍会导出", warn.includes("导出为 transcript"), warn);
   const cleanCall = cliCalls().find((c) => c.argv.includes("--cleanup"));
   check(
     "stopped 清理带目录且只一次",

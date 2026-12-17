@@ -61,18 +61,19 @@ class TestStartupDefaultsReachProtocol(unittest.TestCase):
         spec = os.path.join(self.tmp, "spec"); os.makedirs(spec)
         spec_gen.gen_spec_skeleton(spec, ["a", "b"], topic="t")
         p = self._run(spec_dir=spec)
-        self.assertEqual((p["maxMeetingRounds"], p["maxRRRounds"], p["stallTimeoutSeconds"]),
-                         (15, 7, 600))
+        self.assertEqual((p["maxMeetingRounds"], p["stallTimeoutSeconds"]),
+                         (15, 600))
+        self.assertNotIn("maxRRRounds", p)     # 决策 25：RR 已删
 
     def test_config_default_is_used(self):
         """设了默认值 → protocol.json 用它（用户要的语义）。"""
         meeting_fs.write_startup_config("max-meeting", 20)
-        meeting_fs.write_startup_config("max-rr", 12)
+        meeting_fs.write_startup_config("stall-timeout", 900)
         spec = os.path.join(self.tmp, "spec"); os.makedirs(spec)
         spec_gen.gen_spec_skeleton(spec, ["a", "b"], topic="t")
         p = self._run(spec_dir=spec)
-        self.assertEqual((p["maxMeetingRounds"], p["maxRRRounds"]), (20, 12))
-        self.assertEqual(p["stallTimeoutSeconds"], 600)
+        self.assertEqual((p["maxMeetingRounds"], p["stallTimeoutSeconds"]),
+                         (20, 900))
 
     def test_spec_beats_config(self):
         """spec/startup.md 是"本轮特别指定" → 覆盖默认值配置。"""
@@ -87,12 +88,12 @@ class TestStartupDefaultsReachProtocol(unittest.TestCase):
     def test_cli_flag_beats_everything(self):
         """命令行显式 flag 优先级最高（且只有元组里非 None 的键参与裁决）。"""
         meeting_fs.write_startup_config("max-meeting", 20)
-        meeting_fs.write_startup_config("max-rr", 12)
+        meeting_fs.write_startup_config("stall-timeout", 900)
         spec = os.path.join(self.tmp, "spec"); os.makedirs(spec)
         spec_gen.gen_spec_skeleton(spec, ["a", "b"], topic="t")
         p = self._run(spec_dir=spec, max_meeting=7)
-        self.assertEqual(p["maxMeetingRounds"], 7)     # 命令行覆盖
-        self.assertEqual(p["maxRRRounds"], 12)         # 未指定 → 配置默认
+        self.assertEqual(p["maxMeetingRounds"], 7)       # 命令行覆盖
+        self.assertEqual(p["stallTimeoutSeconds"], 900)  # 未指定 → 配置默认
 
     def test_old_spec_without_startup_md(self):
         """旧 spec（没有 startup.md）→ 回落默认值配置，不报错。"""

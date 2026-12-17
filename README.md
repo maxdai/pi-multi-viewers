@@ -1,6 +1,6 @@
 # pi-multi-viewers
 
-**多视角协同分析（Pi 插件）**：把当前 pi 会话 fork 成 N 个视角 agent，让它们带着你的真实上下文互相交锋，产出共识与分歧。
+**多视角协同分析（Pi 插件，缩写 pmv）**：把当前 pi 会话 fork 成 N 个视角 agent，让它们带着你的真实上下文互相交锋——**过程本身就是产物**（各视角互审过的意见，主 pi 一次读回）。
 
 ## 它想解决什么问题
 
@@ -11,8 +11,9 @@
 这样**只要这些会话存在，对应因素就不会被忽略**——关注不靠提醒模型"别忘了 X"，
 而是让每个 X 有一个独立的载体。
 
-讨论由代码驱动的 meeting 协议推进（发言配额 → 冻结 → 轮转表态 → 共识收束），
-最终产出 `result.md`：**共识结论 + 明确否决项（含理由与重估触发条件）+ 各自保留的分歧**。
+讨论由代码驱动的 meeting 协议推进（发言 / 冻结，直到全员无话或配额用尽）。
+产物是**讨论过程**（`<分析目录>-transcript.md`）与**运行状态**（`-report.txt`）——
+不再有 `result.md`：过程完整交给主 pi 自行取舍/总结。
 
 ## 由来与两个开放问题（作者自述）
 
@@ -32,7 +33,7 @@ multi-viewers 的主要尝试是**运行于主 session 的同一个 cwd 中**—
 
 这某种程度上是一种类似**蒸馏**的操作——pmv 在后台进行了讨论，这个过程主 pi 可以一次性读取回来，得到各个不同 agents 之间的意见，并且这些意见已经是各个 agents 互相审核过的。
 
-*（本项目缩写：**pmv**。本段是设想，尚未落地：当前实现的产物与完成判据仍以 `result.md` 为中心。）*
+*（本项目缩写：**pmv**。该定位已落地（docs/design.md 决策 25）：产物 = `<分析目录>-transcript.md`（讨论过程，脚本导出）+ `<分析目录>-report.txt`（运行状态）；不再产出 `result.md`。）*
 
 ## 什么时候值得跑
 
@@ -118,10 +119,10 @@ ls ~/.pi/agent/npm/node_modules/pi-multi-viewers/scripts/mv.sh
 |---|---|---|
 | `/multi-viewers-setup` | prompt | 建视角（建议 → 你定 → `--set-viewer` 落盘 → 给你审） |
 | `/multi-viewers "<主题>"` | extension | 分析：prepare → **暂停点弹窗** → start → 交付观看命令 |
-| `/multi-viewers-finish` | extension | 收尾：status → 确认 → cleanup（报告随清理打印并落盘） |
+| `/multi-viewers-finish` | extension | 收尾：status → 确认 → cleanup（导出 transcript + 报告落盘） |
 | `/multi-viewers-say "<文本>"` | extension | 插话（human 消息，各视角可见可回应） |
 | `/multi-viewers-config [<键> <值>]` | extension | 查看/修改**启动参数默认值**（零 LLM） |
-| `scripts/mv.sh <子命令>` | CLI | 终端侧等价入口（`--prepare` / `--start` / `--status` / `--view` / `--say` / `--report` / `--wait` / `--cleanup` / `--viewers` / `--set-viewer`）——pi 内命令内部也走它 |
+| `scripts/mv.sh <子命令>` | CLI | 终端侧等价入口（`--prepare` / `--start` / `--status` / `--view` / `--say` / `--report` / `--wait` / `--cleanup` / `--viewers` / `--set-viewer` / `--set-default`）——pi 内命令内部也走它 |
 
 按使用顺序：先 `/multi-viewers-setup` 建视角（一次就够），之后 `/multi-viewers "<主题>"` 跑分析，
 分析进行中用 `/multi-viewers-say` 插话，结束后 `/multi-viewers-finish` 收尾。
@@ -146,7 +147,7 @@ ls viewers/
 scripts/mv.sh --prepare "<主题>"              # spec = question.md(+background.md)
 scripts/mv.sh --start <spec目录>              # 启动（自动挂载主 session；默认 summary 模式）
 #  可选：--fork-mode budget|summary|compaction|full（见上表；一般不调）
-#  可选：--max-meeting 15 --max-rr 7 --stall-timeout 600
+#  可选：--max-meeting 15 --stall-timeout 600
 #        （配额：建环境时固化进 protocol.json，之后不可改；meeting 配额是"每 agent"）
 #  可选：--extension-policy mc-tools|none|all（默认 mc-tools = 零扩展 + 两份只读工具入口：
 #        MC 的 ctx_search + pi 内置 MCP 的 web 检索等；none = 零扩展、零依赖；
@@ -157,15 +158,15 @@ scripts/mv.sh --start <spec目录>              # 启动（自动挂载主 sessi
 #        （用 sid 自动定位当前分析目录；流式显示、不进 LLM 上下文；
 #         也可 !!pmv-follow <目录> 显式指定；完整命令仍由 --start 输出、可复制执行）
 scripts/mv.sh --view                          # 一次性增量查看（主 pi 记录 HEAD 作下轮 --since）
-#  --follow 会打印【状态】(meeting/all-freezing/round-robin/concluded)
-#         与【进度】(meeting 消耗/上限 ｜ freezing 集合 ｜ rr → 下一位)
+#  --follow 会打印【状态】(meeting/concluded)
+#         与【进度】(meeting 消耗/上限 ｜ freezing 集合)
 #         结束时自动附【分析报告】（字段集以 docs/design.md「观测面契约」为准）
 
 # 插话 / 状态 / 收尾（目录可省略——自动定位本 session 当前分析）
 scripts/mv.sh --say "<文本>"                   # 插话（命令行形态；pi 内用 /multi-viewers-say）
 scripts/mv.sh --status                        # 状态 + 路径（取值与含义以该命令输出为准）
 scripts/mv.sh --report                        # 只读报告（流程/配额/进程/LLM/档位对照；本命令不落盘——cleanup 会留存一份）
-scripts/mv.sh --cleanup                       # 收尾（result.md + 报告都留存到 <dir>-*.md/.txt）
+scripts/mv.sh --cleanup                       # 清理：导出 transcript 与报告到 <dir>-*.md/.txt，再删目录
 scripts/mv.sh --viewers                       # 列出+校验当前项目 viewers/（只读；建视角时用）
 scripts/mv.sh --set-viewer <名字>             # 新建视角文件（正文从 stdin 读；只新建不覆盖）
 scripts/mv.sh --set-default [<键> <值>]       # 启动参数默认值（无参数=查看）
@@ -195,6 +196,7 @@ scripts/mv.sh --set-default fork-mode budget # 例：把 fork 模式默认值改
 （loop 每轮只读它，中途不可改）。
 
 可设的键：`max-meeting`（meeting 阶段每 agent 发言配额，默认 15）、
+`stall-timeout`（无进展超时兜底秒数，默认 600）、
 `fork-mode`（fork 源模式：`budget`/`compaction`/`summary`/`full`，**默认 `summary`**）、
 `summary-front`（`--fork-mode summary` 时会被摘要掉的**前部**规模，默认 80000；
 单位是本文档的 token est（字符/3，实测偏保守约 1.4–2×，安全方向）。窗口 =
@@ -245,9 +247,9 @@ frontmatter 字段、写文件路径、独立参与者纪律。
 （core/fs/engine），差异在初始化层。
 
 ```
-meeting_core.py     纯判定（冻结级联/RR/聚合 + 状态机词汇常量）
+meeting_core.py     纯判定（冻结/终局/触发/聚合 + 状态机词汇常量）
 meeting_fs.py       git 层 + fork 源生成/裁剪 + 协议与产物常量
-meeting_engine.py   唯一状态机（六分支）
+meeting_engine.py   唯一状态机（meeting 阶段）
 meeting_loop.py     Pi 薄壳（fork 首唤 + --session-id 续接 + 视角注入）
 start_discussion.py 组合层：CLI 分发 + 环境创建/启动/清理
 spec_gen.py         spec 生成（question/骨架/viewers 快照/agent 定义 + pi 环境探测）

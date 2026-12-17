@@ -341,7 +341,7 @@ def gen_spec_skeleton(spec_dir, participants, topic=None, background=None,
                 f.write(f"# {p}.md——agent {p} 的分工/补充（追加到 agent {p} 定义正文）。"
                         f"本行是说明行，不会注入。\n\n")
         # .order：固化 --agents 顺序（审核#6——sorted() 推断破坏顺序语义，
-        # starter/默认 resultWriter/RR 轮转链依赖 participants 顺序）
+        # participants 顺序即参与者名单顺序）
         with open(os.path.join(spec_dir, "agents", ".order"), "w") as f:
             f.write("\n".join(participants) + "\n")
     return participants, None
@@ -435,7 +435,7 @@ _SPEC_STARTUP_HEADER = (
     "#\n"
     "# 这些值由 `--prepare` 按「你的默认值配置」填入；**在这里改 = 只影响本轮**\n"
     "# （相当于\"特别指定\"）。删除某行 = 该键回落到默认值配置。\n"
-    "# 合法键：max-meeting（meeting 每 agent 发言配额）、max-rr（RR 轮次配额）、\n"
+    "# 合法键：max-meeting（meeting 每 agent 发言配额）、\n"
     "#         stall-timeout（无进展超时秒数）、summary-front（定向摘要的前部规模，\n"
     "#         tokens est，默认 %d）——这三个是 ≥1 的整数；\n"
     "#         fork-mode（fork 源模式：%s，默认 %s）是枚举。\n"
@@ -514,22 +514,18 @@ def resolve_startup(cli_values, spec_dir=None):
     return values, sources, notes
 
 
-def gen_protocol(topic, participants, max_meeting, max_rr,
+def gen_protocol(topic, participants, max_meeting,
                  extension_policy=meeting_fs.DEFAULT_EXTENSION_POLICY,
-                 result_writer=None,
                  stall_timeout=DEFAULT_STALL_TIMEOUT,
                  fork_source=None, fork_cwd=None,
                  fork_mode=meeting_fs.DEFAULT_FORK_MODE):
-    """protocol.json（meeting 模式）。"""
-    rw = result_writer or participants[-1]
+    """protocol.json（meeting 模式；决策 25：无 resultWriter / maxRRRounds）。"""
     proto = {
         "mode": "meeting",
         "protocol_version": 2,
         "topic": topic or "",
         "participants": participants,
-        "resultWriter": rw,
         "maxMeetingRounds": max_meeting,
-        "maxRRRounds": max_rr,
         "stallTimeoutSeconds": stall_timeout,
         "commitPolicy": "one-message-per-commit",
     }
@@ -646,7 +642,7 @@ def _discover_viewers(viewers_dir):
     """发现 viewers 目录（多视角产品约定）：*.md 文件名即 agent 名。
 
     返回 (participants, briefs, errors)——participants 按文件名排序（决定
-    starter/RR 轮转与默认 resultWriter）；briefs = {agent: 视角任务书正文}；
+    参与者顺序）；briefs = {agent: 视角任务书正文}；
     errors = [(name, 原因)]（空/纯空白视角——这类视角无 lenses，会让多视角
     退化成同名随机视角，属静默退化，必须报错而非放行）。
     目录不存在/无文件 → (None, None, [])（调用方决定报错或回退）。

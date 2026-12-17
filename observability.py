@@ -102,40 +102,25 @@ def find_current_dir(cwd=None, sid=None):
 
 
 def check_status(base):
-    """讨论状态（单值；状态全集显式于此，T3/#7 修复 e2e7 评审）：
+    """讨论状态（单值；状态全集显式于此）。
+
+    决策 25（2026-11）后 4 态（`stalled` 并入 `stopped`——它原是为
+    "有 result.md 无 concluded"设的，随 result 取消而消失）：
 
       not-exists   无 bare（目录不存在/未创建）
-      done         result.md + concluded（权威收尾完成）
-      running      有 loop 存活（讨论中 / 收尾中——收尾中细分见下）
-      stalled      有 result.md 无 concluded 且 **loop 均不存活**
-                   （收尾中断：rw 崩溃在 result.md 之后、concluded 之前）
-      stopped      无 result.md 且 loop 不存活（未启动/中断）
+      done         有终局标记 `concluded`（loop 确定性写＝终局）
+      running      有 loop 存活（讨论中）
+      stopped      无终局标记 且 **loop 均不存活**（未启动 / 被中断 / 崩溃）
 
-    修复动因（e2e7 评审 T3）：原实现"有 result.md 无 concluded"恒返回
-    running 且不看存活 → "收尾进行中"与"收尾间隙崩溃"不可区分，--wait
-    无限轮询（无终止上界）。现 stalled 使 --wait 有界退出。
-    移除恒 None 第二返回值（#7 装饰性契约）——信息由状态本身表达。
+    `done` 判定单源 = `human_viewer.is_finished`（有终局标记）；不用
+    `git grep` 全文匹配（会被消息正文里的 `type: concluded` 误触发）。
     """
     bare = meeting_fs.bare_of_base(base)
     if not os.path.isdir(bare):
         return "not-exists"
-    # 读路径统一走 fs.run_git（quotepath 加固单点；run_cmd 只做一次性
-    # 环境命令——init/clone/config/push）
     agents = meeting_fs.read_protocol(bare).get("participants", [])
-    # "收尾完成"判据**单源** = human_viewer.is_finished（concluded 且
-    # HEAD:result.md 有效）——与 viewer 的 done 同一判据（§3.5-P5：此前
-    # viewer 认 concluded、这里还额外认 result.md 存在，分叉会让 viewer
-    # 在产物落盘前先报"已结束"并打印尚不存在的路径）。
-    # 不用 git grep 全文：行文本匹配会被 result.md/消息正文里的
-    # `type: concluded` 误触发（实测）；human 消息天然排除（aggregate_mode
-    # 只按 participants 取末条）。
     if human_viewer.is_finished(bare, agents):
         return "done"
-    # 未完成：有 result.md 但未收尾 → 看 loop 存活区分收尾中/收尾中断
-    r = meeting_fs.run_git(bare, "log", "--all", "--format=%H", "--",
-                           meeting_fs.RESULT_MD, check=False)
-    if r.stdout.strip():
-        return "running" if _loops_alive(base) else "stalled"
     return "running" if _loops_alive(base) else "stopped"
 
 
@@ -147,8 +132,7 @@ def wait_for_completion(base):
     不变——helper 只做机械动作（状态判定 → 打印 → 增量展示 → sleep），
     不吸收"何时进入分支"的阶段判断。
 
-    终止语义（四种终态，各有明确文案）：stalled / not-exists /
-    stopped（按 loop-*.log 分叉成因）/ done（含固定位 result.md 提示）。
+    终止语义（终态，各有明确文案）：not-exists / stopped / done。
     """
     # T1 收归（e2e7 评审）：进展展示复用 human_viewer.incremental
     # （原内联 65 行自行 git log 全量 + 手工解析 frontmatter——与
@@ -163,24 +147,13 @@ def wait_for_completion(base):
     first = True
     while True:
         state = check_status(base)
-        if state == "stalled":
-            print("[wait] 收尾中断（result.md 已提交、concluded 缺失、"
-                  "无 loop 存活）——停止等待；可读 result.md 或 --cleanup")
-            return 1
         if state == "not-exists":
             print(f"[wait] 讨论不存在: {base}")
             return 1
         if state == "stopped":
-            # 终态：无 result.md 且无 loop 存活。
-            #
-            # **不用 loop-*.log 存在性分叉成因**（§3.4-P4）：那是拿日志当
-            # 判定输入（唯一实例，与"日志零判定输入"不变量冲突），且两个
-            # 分支给出的动作此前都不可执行（`--start` 对已存在目录报"请先
-            # --cleanup"；裸 `--start <base>` 又因缺 question.md 失败）。
-            # 合并为一条动作完整的提示——真正可执行的是 `--skip-setup
-            # --start`（环境不完整则先 --cleanup 重建）。
-            print(f"[wait] 未在运行且未收尾（{base}：无 loop 存活、无 "
-                  "result.md）——查 loop-*.log / status-*.json 判断原因；"
+            # 终态：无终局标记且无 loop 存活（未启动 / 被中断 / 崩溃）。
+            print(f"[wait] 未在运行且未结束（{base}：无 loop 存活、无终局标记 "
+                  "concluded）——查 loop-*.log / status-*.json 判断原因；"
                   "重跑：--skip-setup --start（protocol 缺失则先 --cleanup "
                   "后重建）")
             return 1
@@ -191,10 +164,8 @@ def wait_for_completion(base):
             for line in lines:
                 print(line)
                 print()
-            print("[wait] 讨论完成 ✅")
-            # 固定位（与 prompt 收尾指引一致）：resultWriter 的 loop
-            # 退出时保存、cleanup 兜底再存一次——调用方无需推 rw 是谁
-            print(f"[wait] result.md: {base}-result.md")
+            print("[wait] 讨论已结束 ✅（过程可用 --view 读；cleanup 后落"
+                  "盘 -transcript.md）")
             return 0
         for line in lines:
             print(f"[wait] {time.strftime('%H:%M:%S')} 新进展:")
@@ -222,7 +193,7 @@ def build_report(base):
       不报错、不改判定、不阻塞。
     - **跨度分标**：进程跨度（elapsed_ms）≠ per-response 跨度（session
       时间戳差）≠ 墙钟跨度（commit 时间差）——各自标名，不混算。
-    - **不得升级为验收 gate**：有效期判断留给人 + result.md（本轮 §4 明确
+    - **不得升级为验收 gate**：有效期判断留给人 + transcript（本轮 §4 明确
       不做运行期评分）。
 
     返回输出行列表（调用方 print）。
@@ -239,7 +210,7 @@ def build_report(base):
         return out
     proto = meeting_fs.read_protocol(bare)
 
-    # ---- 一次读取（消息文件 = 权威口径），供流程/配额/冻结/RR 四段共用 ----
+    # ---- 一次读取（消息文件 = 权威口径），供流程/配额/冻结三段共用 ----
     msgs = meeting_engine.each_agent_messages(bare, agents)
     per_agent = {a: len(msgs.get(a, [])) for a in agents}
     # human 消息不在 participants 里（视而不见原则）——单独数 human/ 目录的
@@ -281,36 +252,27 @@ def build_report(base):
     # ---- 配额与 human 插话（bare 派生，无状态） ----
     # **配额消耗从 frontmatter 统计**（mode==meeting 且 type==message），
     # 不是"该 agent 的消息总数"——上限约束的是 meeting 发言轮次，而一个
-    # agent 的消息里还有 freezing/all-freezing/pass/concluded 等流程信号。
+    # agent 的消息里还有 freezing/concluded 等流程信号。
     # 两者混算会出现"meeting 6/2"这种超限假象（口径错误，2026-09-11 实测）。
     # msgs 由上方流程段一次读取提供（同一读取派生四段）。
     lasts = {a: (msgs[a][-1] if msgs[a] else None) for a in agents}
     types = {a: (lasts[a].get("type") if lasts[a] else None) for a in agents}
     quota_meeting = proto.get("maxMeetingRounds", meeting_fs.DEFAULT_MAX_MEETING)
-    quota_rr = proto.get("maxRRRounds", 7)
     out.append("配额：meeting " + "、".join(
         f"{a} {meeting_core.meeting_speak_count(msgs, a)}/{quota_meeting}"
         for a in agents)
-        + f"（消耗/上限，口径 = mode:meeting 且 type:message）"
-        f"| RR 上限 {quota_rr}/agent | human 插话 {human_n} 条"
-        "（不占配额；各 agent 上限 +human 条数）")
+        + "（消耗/上限，口径 = type:message）"
+        + f" | human 插话 {human_n} 条（决策 25：暂不参与判定与配额）")
     frozen = meeting_core.frozen_agents(agents, types)
     not_frozen = [a for a in agents if a not in frozen]
     out.append(f"冻结：{len(frozen)}/{len(agents)} 已冻结"
                + (f"（{'、'.join(frozen)}）" if frozen else "")
                + (f"；未冻结 {'、'.join(not_frozen)}" if not_frozen else ""))
-    # aggregate_mode 期望 {agent: {type, mode}}（core 判定入口形态）——
-    # 用 `.get` 规范化：消息缺字段（老产物/手工 fixture）时按 None 处理，
-    # 不得 KeyError（报告契约：读不出 → 降级，不崩）
     mode_now = meeting_core.aggregate_mode(
         {a: ({"type": fm.get("type"), "mode": fm.get("mode")} if fm else None)
          for a, fm in lasts.items()})
-    if mode_now == meeting_core.M_ROUND_ROBIN:
-        out.append(f"RR：轮到 "
-                   f"{meeting_engine.rr_next_speaker(bare, agents) or '（未定）'}")
-    else:
-        out.append(f"阶段：{mode_now}")
-    # 标题与口径：一次读取派生的三样观测面（配额进度 / 冻结集合 / RR 位置）
+    out.append(f"阶段：{mode_now}")
+    # 标题与口径：一次读取派生的两样观测面（配额进度 / 冻结集合）
 
     # ---- 进程事实（登记字段；日志的唯一机器消费点） ----
     proc = _report_wake_fields(base)
@@ -663,32 +625,32 @@ def _report_termination(base, agents, out):
         for fm in msgs.get(a, []):        # each_agent_messages → frontmatter dict 列表
             t = (fm or {}).get("type")
             types[t] = types.get(t, 0) + 1
-    has_result = bool(meeting_fs.run_git(bare, "show", "HEAD:result.md",
-                                        check=False).stdout.strip())
     stalls = 0
     for f in glob.glob(os.path.join(base, "loop-*.log")):
         try:
             txt = open(f, encoding="utf-8", errors="replace").read()
         except OSError:
             continue
-        stalls += txt.count("超时兜底") + txt.count("声明接管")
-    if not meeting_fs.read_protocol(bare).get("participants"):
+        stalls += txt.count("超时兜底")
+    proto = meeting_fs.read_protocol(bare)
+    if not proto.get("participants"):
         out.append("终止：n/a（协议不可读）")
         return
+    agents = proto.get("participants") or []
+    quota_meeting = proto.get("maxMeetingRounds", meeting_fs.DEFAULT_MAX_MEETING)
+    # 3 类（决策 25）：stall 接管 / 配额耗尽 / 全员退场
     if stalls:
         why = "stall 接管"
-    elif types.get("pass"):
-        why = "共识（RR 全体 pass）"
-    elif types.get("freezing") or types.get("all-freezing"):
-        why = "配额耗尽（冻结，无 pass）"
-    elif has_result:
-        why = "已收尾（无 pass/冻结记录）"
+    elif all(meeting_core.meeting_speak_count(msgs, a) >= quota_meeting
+             for a in agents):
+        why = "配额耗尽"
+    elif types.get("freezing"):
+        why = "全员退场"
     else:
         why = "未完成"
     out.append(f"终止：{why} | freezing {types.get('freezing', 0)}"
-               f" / all-freezing {types.get('all-freezing', 0)}"
-               f" / pass {types.get('pass', 0)} / stall 接管行 {stalls}"
-               + (" | result.md 已提交" if has_result else ""))
+               f" / concluded {types.get('concluded', 0)}"
+               f" / stall 接管行 {stalls}")
 
 
 def _report_context_line(base, out):

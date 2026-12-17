@@ -26,14 +26,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
 class TestStatusStalled(unittest.TestCase):
-    """T3/#7（e2e7 评审）：状态全集 + 收尾中断（stalled）可区分。
+    """状态全集（决策 25：4 态，stalled 并入 stopped）。"""
 
-    原实现"有 result.md 无 concluded"恒 running 且不看存活 → --wait
-    无限轮询；现 stalled = 无 loop 存活 → --wait 有界退出。
-    """
-
-    def _bare_with_result_md(self, tmp):
-        """构造：bare + result.md 提交（无 concluded）→ 无 loop 存活。"""
+    def _base_without_concluded(self, tmp):
         base = os.path.join(tmp, "d")
         bare = os.path.join(base, "repo.git")
         os.makedirs(base)
@@ -45,22 +40,22 @@ class TestStatusStalled(unittest.TestCase):
                        capture_output=True)
         subprocess.run(["git", "config", "user.name", "t"], cwd=work)
         subprocess.run(["git", "config", "user.email", "t@t"], cwd=work)
-        with open(os.path.join(work, "result.md"), "w") as f:
-            f.write("# 结论\n")
-        subprocess.run(["git", "add", "-A"], cwd=work, check=True)
-        subprocess.run(["git", "commit", "-qm", "discuss: result.md"],
-                       cwd=work, check=True)
-        subprocess.run(["git", "push", bare, "master"], cwd=work,
+        with open(os.path.join(work, "protocol.json"), "w") as f:
+            f.write('{"participants": ["a"]}')
+        subprocess.run(["git", "add", "-A"], cwd=work, check=True,
+                       capture_output=True)
+        subprocess.run(["git", "commit", "-qm", "setup"], cwd=work,
+                       check=True, capture_output=True)
+        subprocess.run(["git", "push", "origin", "HEAD"], cwd=work,
                        check=True, capture_output=True)
         return base
 
-    def test_stalled_when_no_loop(self):
+    def test_stopped_when_no_concluded(self):
         from start_discussion import check_status
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
-            base = self._bare_with_result_md(tmp)
-            # 无 loop 存活 + row 有 result.md 无 concluded → stalled
-            self.assertEqual(check_status(base), "stalled")
+            base = self._base_without_concluded(tmp)
+            self.assertEqual(check_status(base), "stopped")
 
     def test_single_return_value(self):
         """#7：返回值不再有恒 None 的装饰性第二项。"""
@@ -160,22 +155,19 @@ class TestMeetingLoopMain(unittest.TestCase):
                        capture_output=True)
         return tmp, base, w
 
-    def test_rw_loop_exits_and_preserves_result(self):
-        """生产拼接链：concluded → agent_loop 退出 → rw 保存 result.md。
-
-        正是 L14 修复的验证：修复前此路径 NameError（写文件后崩溃）；
-        修复后正常退出 0 且 result.md 保存到父级。"""
+    def test_loop_exits_on_concluded_without_result(self):
+        """生产拼接链：concluded → agent_loop 退出（rc=0）；决策 25：
+        过程即产物，不再保存 result.md。"""
         tmp, base, w = self._make_done_env()
         try:
             r = subprocess.run([sys.executable, "meeting_loop.py", w, "b"],
                                cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                                capture_output=True, text=True, timeout=60)
-            # 修复后：正常退出（无 NameError traceback）
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertNotIn("NameError", r.stderr)
-            # result.md 保存到父级
             saved = os.path.join(tmp, "disc-result.md")
-            self.assertTrue(os.path.exists(saved))
+            self.assertFalse(os.path.exists(saved),
+                             "决策 25：不再保存 result.md")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
@@ -254,13 +246,13 @@ class TestMeetingLoopMain(unittest.TestCase):
             proto_path = os.path.join(w, "protocol.json")
             with open(proto_path) as f:
                 proto = json.load(f)
-            proto["resultWriter"] = "a"          # 本地改成另一个收尾者
+            proto["topic"] = "篡改"              # 本地改主题
             proto["maxMeetingRounds"] = 999      # 本地放大配额
             with open(proto_path, "w") as f:
                 json.dump(proto, f)
             # 不提交——loop 读到的必须仍是 bare 的（resultWriter=b）
             import meeting_engine as me
-            self.assertEqual(me.result_writer(w), "b")
+            self.assertEqual(me.participants(w), ["a", "b"])
             self.assertEqual(me.participants(w), ["a", "b"])
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -319,7 +311,7 @@ class TestCleanupPrintsReport(unittest.TestCase):
             self.assertIn("本次分析报告（删除目录前最后一次可读）", out)
             self.assertIn("配额：meeting", out)
             self.assertFalse(os.path.isdir(base))          # 清理完成
-            self.assertTrue(os.path.exists(f"{base}-result.md"))
+            self.assertTrue(os.path.exists(f"{base}-transcript.md"))
             # 报告同时落盘（观测数字可复查；2026-09-25 复盘缺口）
             rp = f"{base}-report.txt"
             self.assertTrue(os.path.exists(rp), rp)
@@ -354,10 +346,13 @@ class TestCleanupPrintsReport(unittest.TestCase):
         """落盘失败（磁盘/权限/IO）→ 打印失败原因、**仍然删除目录**（与生成段对称）。"""
         with tempfile.TemporaryDirectory() as tmp:
             base = os.path.join(tmp, "mv-x-3")
+            real_open = open
             os.makedirs(base)
             import start_discussion as sd
             with mock.patch.object(sd, "build_report", return_value=["[报告] x", "一行"]), \
-                    mock.patch("builtins.open", side_effect=OSError(28, "No space left")), \
+                    mock.patch("builtins.open", side_effect=lambda p, *a, **kw: (
+                        (_ for _ in ()).throw(OSError(28, "No space left"))
+                        if str(p).endswith("-report.txt") else real_open(p, *a, **kw))), \
                     mock.patch("builtins.print") as mp:
                 sd.cleanup_discussion(base)
             out = "\n".join(str(c.args[0]) for c in mp.call_args_list if c.args)
@@ -584,8 +579,8 @@ class TestBuildReport(unittest.TestCase):
             self.assertNotIn("999.9k", txt)
             # 配额口径 = meeting 轮次/上限（不是消息总数）
             # 配额段存在 + 口径标注（本 fixture 各 1 条 meeting 消息 → 1/10）
-            self.assertIn("配额：meeting a 1/10、b 1/10（消耗/上限，"
-                          "口径 = mode:meeting 且 type:message）", txt)
+            self.assertIn("配额：meeting a 1/10、b 1/10（消耗/上限，", txt)
+            self.assertIn("口径 = type:message", txt)
             # 三样观测面（第二批）：冻结集合 + 阶段
             self.assertIn("冻结：0/2 已冻结；未冻结 a、b", txt)
             self.assertIn("阶段：meeting", txt)
@@ -637,15 +632,36 @@ class TestBuildReport(unittest.TestCase):
             self.assertIn("usage 合计（1/2 唤有读数）in 1200 cacheRead 400 "
                           "out 300（含推理 50）calls 3", txt)
 
-    def test_termination_consensus_with_pass(self):
-        """有 pass 消息 → 终止原因判为共识（只报事实与计数）。"""
+    def test_termination_all_retired(self):
+        """全员 freezing 且无人配额尽 → 终止原因 = 全员退场。"""
         with tempfile.TemporaryDirectory() as tmp:
             base = self._env(tmp, commits=[("a/0001", "message", "meeting"),
-                                           ("a/0002", "pass", "round-robin")])
+                                           ("a/0002", "freezing", "meeting")])
             import observability
             txt = "\n".join(observability.build_report(base))
-            self.assertIn("终止：共识", txt)
-            self.assertIn("pass 1", txt)
+            self.assertIn("终止：全员退场", txt)
+            self.assertIn("freezing 1", txt)
+
+    def test_termination_quota_exhausted(self):
+        """配额耗尽（全员 message 数 ≥ 上限）→ 终止原因 = 配额耗尽。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = self._env(tmp, commits=[("a/0001", "message", "meeting")])
+            w = os.path.join(base, "work-a")
+            with open(os.path.join(w, "protocol.json")) as f:
+                proto = json.load(f)
+            proto["maxMeetingRounds"] = 1
+            proto["participants"] = ["a"]
+            with open(os.path.join(w, "protocol.json"), "w") as f:
+                json.dump(proto, f)
+            subprocess.run(["git", "add", "-A"], cwd=w, check=True,
+                           capture_output=True)
+            subprocess.run(["git", "commit", "-qm", "quota"], cwd=w, check=True,
+                           capture_output=True)
+            subprocess.run(["git", "push", "-q", "origin", "HEAD"], cwd=w,
+                           check=True, capture_output=True)
+            import observability
+            txt = "\n".join(observability.build_report(base))
+            self.assertIn("终止：配额耗尽", txt)
 
     def test_termination_stall_takeover_from_log(self):
         """日志有"超时兜底"字样 → 终止原因报 stall 接管（读既有事实）。"""
@@ -848,9 +864,8 @@ class TestStartDiscussionMain(unittest.TestCase):
                     sd.main()
                     cs.assert_called_once_with("/x")
 
-    def test_main_status_done_prints_result_path(self):
-        """done → 额外打印 [result] 路径（目录可省略后，调用方**无法**自己
-        拼 `<目录>-result.md`——路径必须由机制给出）。"""
+    def test_main_status_done_prints_dir(self):
+        """done → 打印 [status] done + [dir]（不再有 [result]：result.md 取消）。"""
         import start_discussion as sd
         out = []
         with mock.patch("sys.argv", ["start_discussion.py", "--dir", "/x",
@@ -861,9 +876,8 @@ class TestStartDiscussionMain(unittest.TestCase):
                                 side_effect=lambda *a, **k: out.append(a[0])):
                     sd.main()
         self.assertIn("[status] done", out)
-        self.assertIn("[result] /x-result.md", out)
-        # [dir]：消费端要拼"带目录"的可复制命令（`!!` 无 sid，省略目录必失败）
         self.assertIn("[dir] /x", out)
+        self.assertFalse([l for l in out if l.startswith("[result]")])
 
     def test_main_status_running_no_result_path(self):
         import start_discussion as sd
@@ -912,7 +926,7 @@ class TestStartDiscussionMain(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             rc, txt, base = self._wait_with_state(tmp, "stopped")
             self.assertEqual(rc, 1)
-            self.assertIn("未在运行且未收尾", txt)
+            self.assertIn("未在运行且未结束", txt)
             self.assertIn("--skip-setup --start", txt)
             self.assertIn("--cleanup", txt)
             # loop-*.log 存在与否不改变输出（零判定输入）

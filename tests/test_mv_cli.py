@@ -572,15 +572,15 @@ class TestSetDefault(unittest.TestCase):
         with redirect_stdout(buf2):
             mv_cli.cmd_set_default([])
         self.assertIn("max-meeting = 20（配置文件）", buf2.getvalue())
-        self.assertIn("max-rr = 7（内置默认）", buf2.getvalue())
-
+        self.assertIn("stall-timeout = 600（内置默认）", buf2.getvalue())
+        self.assertNotIn("max-rr", buf2.getvalue())   # 决策 25：删 RR
     def test_preserves_other_keys(self):
         with redirect_stdout(io.StringIO()):
             mv_cli.cmd_set_default(["max-meeting", "20"])
-            mv_cli.cmd_set_default(["max-rr", "9"])
+            mv_cli.cmd_set_default(["stall-timeout", "900"])
         import json as _json
         cfg = _json.load(open(os.path.join(self.tmp, "multi-viewers.json")))
-        self.assertEqual(cfg, {"max-meeting": 20, "max-rr": 9})
+        self.assertEqual(cfg, {"max-meeting": 20, "stall-timeout": 900})
 
     def test_rejects_unknown_key(self):
         err = io.StringIO()
@@ -591,8 +591,8 @@ class TestSetDefault(unittest.TestCase):
         self.assertIn("未知的键", err.getvalue())
 
     def test_rejects_bad_value_and_arity(self):
-        for args in (["max-rr", "abc"], ["max-rr", "0"], ["max-meeting"]):
-            with self.subTest(args=args):
+        for args in (["max-meeting", "abc"], ["max-meeting", "0"],
+                     ["max-meeting"]):
                 err = io.StringIO()
                 with redirect_stderr(err):
                     with self.assertRaises(SystemExit) as cm:

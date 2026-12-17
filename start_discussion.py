@@ -5,12 +5,12 @@
   python3 start_discussion.py --dir mymeet --topic "主题" --agents a,b \
       [--stances '{"a": "立场1", "b": "立场2"}'] [--start] \
       [--extension-policy none|mc-tools|all] \
-      [--models '{"a": "provider/model"}'] [--max-meeting 15] [--max-rr 7]
+      [--models '{"a": "provider/model"}'] [--max-meeting 15]
 
 复杂内容用 spec 规格目录（设计 16，与 CLI 内容参数互斥）：
   1. 生成骨架:  python3 start_discussion.py --spec-gen myspec --agents a,b,c
   2. 编辑内容:  vim myspec/question.md myspec/background.md myspec/models.md myspec/agents/*.md
-  3. 创建讨论:  python3 start_discussion.py --dir mymeet --spec myspec/ --result-writer c
+  3. 创建讨论:  python3 start_discussion.py --dir mymeet --spec myspec/
 
 生命周期：
   创建（--dir）→ 启动（--start，可选）→ 观察（--status/--wait）→ 清理（--cleanup）
@@ -353,7 +353,7 @@ def setup_environment(args, participants, base, spec_dir=None,
     # 默认值配置 > 内置默认。三个 flag 的 argparse 默认是 None，所以"没给"不会被
     # 误当成"显式给了默认值"（2026-09-27 用户要求：不能有强制设置配额的操作）。
     startup, startup_src, startup_notes = spec_gen.resolve_startup(
-        {"max-meeting": args.max_meeting, "max-rr": args.max_rr,
+        {"max-meeting": args.max_meeting,
          "stall-timeout": args.stall_timeout,
          "summary-front": getattr(args, "summary_front", None),
          # fork 源模式也走同一套优先级（让 `/multi-viewers` 不带 flag 也能用 summary）
@@ -366,12 +366,12 @@ def setup_environment(args, participants, base, spec_dir=None,
     with open(os.path.join(wa, "protocol.json"), "w") as f:
         json.dump(gen_protocol(spec_topic or args.topic, participants,
                                startup["max-meeting"],
-                               startup["max-rr"], args.extension_policy, args.result_writer,
-                               startup["stall-timeout"],
+                               extension_policy=args.extension_policy,
+                               stall_timeout=startup["stall-timeout"],
                                fork_source=getattr(args, "fork_source", None),
                                fork_cwd=os.getcwd(),
                                fork_mode=startup["fork-mode"]),
-                  f, indent=2, ensure_ascii=False)
+                                    f, indent=2, ensure_ascii=False)
     # ---- 定向摘要 base（决策 24）：forkMode=summary 时**在 setup 生成一次** ----
     # 为什么在 setup 而不是各 loop 的首唤里：三 loop 是独立进程，各自生成会
     # ① 重复付费；② 得到**不一致**的摘要（同一输入两次结果不同）——setup 是
@@ -469,12 +469,11 @@ def setup_environment(args, participants, base, spec_dir=None,
     for mod in ["meeting_loop.py", "meeting_fs.py", "meeting_core.py",
                 "meeting_engine.py"]:
         shutil.copy(os.path.join(HERE, mod), os.path.join(base, mod))
-    rw = args.result_writer or participants[-1]
     print(f"[setup] 环境就绪: {base}（{len(participants)} agents: {', '.join(participants)}）")
     # 生效值 + **来源**一并打印（用户 2026-09-27 的疑虑：默认值有没有被静默覆盖）
     q = " · ".join(f"{k}={startup[k]}（{startup_src[k]}）"
                    for k in meeting_fs.STARTUP_DEFAULTS if k != "fork-mode")
-    print(f"[setup] resultWriter={rw}, 配额 {q}, "
+    print(f"[setup] 配额 {q}, "
             f"forkMode={startup['fork-mode']}（{startup_src['fork-mode']}）, "
           f"立场={'有' if (args.stances or spec_dir) else '无'}, "
           f"extensionPolicy={args.extension_policy}")
@@ -494,7 +493,7 @@ def _print_best_effort(*args, **kwargs):
     本函数保证的是**显示层失败不上抛**（⇒ rc=0、后续段不跳过）；**"删目录必达"
     的真正保证是 `cleanup_discussion` 里的 `try/finally`**——两者别混为一谈
     （原 docstring 把 rmtree 必达归因到本函数，归因错了）。
-    唯一允许阻断删除的失败 = 产物留存真失败（`_preserve_result_md` 里冒泡）。
+    唯一允许阻断删除的失败 = transcript 导出真失败（`_export_transcript` 里冒泡）。
     """
     try:
         print(*args, **kwargs)
@@ -502,23 +501,27 @@ def _print_best_effort(*args, **kwargs):
         pass
 
 
-def _preserve_result_md(base):
-    """清理前保存 result.md（薄包装 → meeting_fs.preserve_result_md，
-    T2 合并：与 loop 退出路径共享同一实现）。
+def _export_transcript(base):
+    """清理前把讨论过程导出为 `<分析目录>-transcript.md`（决策 25 一等产物）。
 
-    这里的失败**必须冒泡**（不吞）：result.md 的权威位置在 `<base>/repo.git`，
-    即**待删目录之内**——留存失败还继续删 = 永久丢失产物。所以它不包在
-    报告段的 try/finally 里（评审批 ①(c)：唯一允许阻断清理的失败）。
+    纯脚本（**零 LLM**）：文本来自 human_viewer.render_transcript（唯一格式实现）。
+    这里的失败**必须冒泡**（不吞）：过程是主产物、bare 在待删目录之内 ⇒
+    导出失败还继续删 = 过程永久丢失（同旧 `_preserve_result_md` 的纪律）。
     """
-    dest = meeting_fs.preserve_result_md(base)
-    if dest:
-        _print_best_effort(f"[cleanup] 已保存 result.md → {dest}")
+    text = human_viewer.render_transcript(base)
+    dest = meeting_fs.transcript_path(base)
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(text)
+    _print_best_effort(f"[cleanup] 已保存 transcript → {dest}")
 
 
 def cleanup_discussion(base):
-    """清理一次讨论：保存 result.md（若存在）→ 打印并落盘报告 → 删目录。
+    """清理一次讨论：导出 transcript → 打印并落盘报告 → 删目录。
 
-    result.md 是讨论唯一产物（审核报告等）——清理前先从 bare git 历史
+    transcript（决策 25）= 讨论过程本身（一等产物）：清理前用**脚本**从 bare
+    导出到 `<base>-transcript.md`（零 LLM）；失败**冒泡且不删目录**（唯一
+    允许阻断删除的失败——过程在待删目录之内）。报告在本步**打印并落盘**到
+    `<base>-report.txt`（观测数字应当可复查；fail-open：写不动不阻断清理）。
     复制到父级目录（<base名>-result.md），避免清理丢产物（用户建议）。
     报告在本步**打印并落盘**到 `<base>-report.txt`（原先只在终端出现一次，
     目录删掉后无法复查——复盘时长口径时踩到）：观测数字应当可复查。
@@ -530,13 +533,13 @@ def cleanup_discussion(base):
     失败语义（评审批 ①(c) 冻结）：**rmtree 必达**；报告生成 / 打印 / 落盘
     失败都不阻断清理（fail-open，捕 `Exception` 而非只捕 `OSError`——两段
     对称，不依赖"这些代码只可能抛 OSError"的脆弱推理）；唯一例外是
-    `_preserve_result_md` 真失败（I/O）→ 冒泡且**不删目录**。
+    `_export_transcript` 真失败（I/O）→ 冒泡且**不删目录**。
     清理成功返回 0（显示层失败不算失败）。
     """
     if not os.path.isdir(base):
         _print_best_effort(f"[cleanup] 目录不存在: {base}")
         return
-    _preserve_result_md(base)
+    _export_transcript(base)
     try:
         # 报告（**删目录前最后一次可读**——目录删后 --report 不可用）。
         # 报告是附加信息、清理是主职责：报告生成失败**不阻断**清理
@@ -635,18 +638,15 @@ def main():
     parser.add_argument("--topic", default=None, help="分析主题（--skip-setup 时不需要）")
     parser.add_argument("--stances", default=None, help='JSON: {"a": "立场"}')
     parser.add_argument("--background", default=None, help="背景说明")
-    parser.add_argument("--questions", default=None, help="待回答问题（|分隔，对齐 RR）")
+    parser.add_argument("--questions", default=None, help="待回答问题（|分隔）")
     parser.add_argument("--models", default=None, help='JSON: {"a": "provider/model"}')
-    parser.add_argument("--result-writer", default=None, help="resultWriter（默认最后一位参与者）")
-    # 配额三个 flag：**默认值一律 None**（2026-09-27 用户要求）——这样才能区分
+    # 配额 flag：**默认值一律 None**（2026-09-27 用户要求）——这样才能区分
     # "命令行没给"（→ 交给 spec/默认值配置/内置默认，见 spec_gen.resolve_startup）
     # 与"命令行显式给了"。此前的 default=DEFAULT_* 会在 `/multi-viewers` 这条
     # 不带 flag 的路径上**无条件覆盖**用户设的默认值（用户的疑虑，已成事实：
     # --start <spec> 无 flag → argparse 15 → protocol.json 15）。
     parser.add_argument("--max-meeting", type=int, default=None,
                         help="meeting 阶段发言配额（每 agent；不给则用默认值配置/spec）")
-    parser.add_argument("--max-rr", type=int, default=None,
-                        help="RR 阶段轮次配额（starter；不给则用默认值配置/spec）")
     parser.add_argument("--stall-timeout", type=int, default=None,
                         help="无进展超时兜底（秒；不给则用默认值配置/spec）")
     parser.add_argument("--summary-front", type=int, default=None,
@@ -748,10 +748,6 @@ def main():
         # 省略目录的命令复制过去必然失败；带目录才可复制执行（stopped 分支的
         # "清理"提示就靠它）。
         print(f"[dir] {os.path.abspath(base)}")
-        if st == "done":
-            # 产物路径一并给出：目录可省略后（自动发现），调用方**无法**
-            # 自己拼出 `<目录>-result.md`——路径由机制提供，不经 LLM 记忆
-            print(f"[result] {meeting_fs.result_path(base)}")
         return
     if args.report:
         for line in build_report(base):
@@ -809,10 +805,6 @@ def main():
         if err:
             print(err)
             sys.exit(1)
-        # resultWriter 必须 ∈ participants（spec 推断或 CLI 的 participants）
-        if args.result_writer and args.result_writer not in participants:
-            print(f"错误: resultWriter {args.result_writer} 不在参与者 {participants} 中")
-            sys.exit(1)
         # fork-only（2026-09-09 定）：创建必须携带主 session 文件——无
         # fork 上下文的多视角分析违背产品本质，明确报错而非静默退化。
         # --fork-source 未显式传 → 从主 pi 环境（PI_SESSION_ID）自动解析
@@ -838,7 +830,7 @@ def main():
             # 扩展策略**不转发**：协议字段（gen_protocol 恒写）是唯一权威，
             # 转发只会多一条通道（S3）。例外语义已写进 decision 20：旧协议
             # 目录（无该字段）按默认档启动。
-            # 配额（max-meeting/max-rr/stall-timeout）是环境属性：创建时
+            # 配额（max-meeting/stall-timeout）是环境属性：创建时
             # 固化在 protocol.json，启动继承（loop 读 protocol 优先）。
             # 不传 CLI —— 避免无条件覆盖 protocol.json 的固化值
             # （审核 C1：配额单一事实源；与 extension-policy 处理一致）

@@ -46,9 +46,9 @@ USAGE = f"""用法:
   {PROG} --prepare "<问题>" [--background "<背景>"] [--agents "a,b,c"|4]
   {PROG} --start <spec目录> [--fork-mode budget|summary|compaction|full]
   {PROG} --start <spec目录> [--extension-policy none|mc-tools|all]
-  {PROG} --start <spec目录> [--max-meeting N] [--max-rr N] [--stall-timeout S]
+  {PROG} --start <spec目录> [--max-meeting N] [--stall-timeout S]
   {PROG} --start <spec目录> [--summary-front N]   # 定向摘要的前部规模（仅 forkMode=summary）
-                             # 配额：建环境时固化进 protocol.json（默认 15 / 7 / 600）
+                             # 配额：建环境时固化进 protocol.json（默认 15 / 600）
   {PROG} --status  [dir]
   {PROG} --report  [dir]
   {PROG} --wait    [dir]
@@ -57,13 +57,13 @@ USAGE = f"""用法:
   {PROG} --say     [dir] "<文本>"
   {PROG} --viewers                           # 列出并校验当前项目的 viewers/（只读；建视角时用）
   {PROG} --set-viewer <名字>                 # 新建一个视角文件（正文从 stdin 读；只新建不覆盖）
-    {PROG} --set-default [<键> <值>]          # 启动参数默认值（无参数=查看；键：max-meeting/max-rr/stall-timeout）
+    {PROG} --set-default [<键> <值>]          # 启动参数默认值（无参数=查看；键：max-meeting/stall-timeout）
 
 消费命令的 <dir> 可省略（自动发现本 session 当前分析——按 cwd 下
 mv-<PI_SESSION_ID>-* 最新；无匹配则报错要求显式传目录）
 
 默认参数:
-  agents=a,b,c  max-meeting=15  max-rr=7   # 默认值的权威在 python argparse；
+  agents=a,b,c  max-meeting=15   # 默认值的权威在 python argparse；
                                            # 配额可在 --start 时传（建环境时固化，运行中不可改）
 
 --agents: 逗号分隔名称列表（如 "x,y"）或纯数字（如 4 → 生成 a..d）；
@@ -485,8 +485,8 @@ def cmd_start(spec_dir, extra):
 说明:
 - human 通道：--view 增量查看（主 pi 记录末尾 HEAD 作下轮 --since）；
   --say 插话（agents 可见并可回应；已冻结 agent 不响应）
-- 完成后 result.md 自动保存到固定位置：{dir_path}-result.md（与分析目录同级——resultWriter loop 退出时保存；cleanup 也会保存）
-- 读取 result.md 摘要后请执行 --cleanup 清理分析目录""")
+- 讨论过程即产物：--cleanup 会把过程导出到 {dir_path}-transcript.md（与分析目录同级；
+    脚本导出、零 LLM），运行状态在 {dir_path}-report.txt——之后直接读这两个文件""")
     return 0
 
 

@@ -542,7 +542,7 @@ class TestResponderAbsolutePaths(unittest.TestCase):
         try:
             resp = meeting_loop.make_responder(False, **kwargs)
             resp(self.workdir, "a", "HEAD", [{"path": "b/0001.md", "to": "all"}],
-                 False, False, False)
+                 False, False)
         finally:
             meeting_loop.wake_llm = orig
         return captured
@@ -561,24 +561,6 @@ class TestResponderAbsolutePaths(unittest.TestCase):
         cap = self._capture(fork_source="/src/s.jsonl", fork_cwd="/proj")
         self.assertEqual(cap["kwargs"]["fork_source"], "/src/s.jsonl")
         self.assertEqual(cap["kwargs"]["fork_cwd"], "/proj")
-
-    def test_finalizing_result_path_absolute(self):
-        captured = {}
-        orig = meeting_loop.wake_llm
-
-        def fake_wake(workdir, agent, prompt, with_extensions=False, **kw):
-            captured["prompt"] = prompt
-            return "sid", 0
-
-        meeting_loop.wake_llm = fake_wake
-        try:
-            resp = meeting_loop.make_responder(False)
-            resp(self.workdir, "a", "HEAD", [], False, False, False,
-                 finalizing=True)
-        finally:
-            meeting_loop.wake_llm = orig
-        self.assertIn(os.path.join(self.workdir, "result.md"), captured["prompt"])
-
 
 class TestBuildWakePrompt(unittest.TestCase):
     """build_wake_prompt：未读消息清单格式（打磨项 2026-09-01 去陈旧标注）。"""
@@ -681,51 +663,6 @@ class TestMiscLoop(unittest.TestCase):
             os.makedirs(os.path.join(work, ".git.locked"))
             meeting_loop.recover_git_lock(work, "a")
             self.assertTrue(os.path.exists(os.path.join(work, ".git")))
-
-    def test_preserve_result_md(self):
-        """L14：bare HEAD:result.md → 父级 <base名>-result.md。
-
-        修复 2026-09-01（测试报告问题 1）：原函数体引用未定义 agent
-        → NameError（expectedFailure 记录）；修复后正常通过。
-        """
-        import subprocess as sp
-        tmp = tempfile.mkdtemp(prefix="preserve-")
-        try:
-            base = os.path.join(tmp, "disc-x")
-            bare = os.path.join(base, "repo.git")
-            os.makedirs(base)
-            sp.run(["git", "init", "--bare", bare], check=True,
-                   capture_output=True)
-            w = os.path.join(base, "work-a")
-            sp.run(["git", "clone", bare, w], check=True, capture_output=True)
-            sp.run(["git", "config", "user.name", "t"], cwd=w, check=True)
-            sp.run(["git", "config", "user.email", "t@t"], cwd=w, check=True)
-            # setup commit + push（空 bare 无 HEAD，先提交）
-            with open(os.path.join(w, "protocol.json"), "w") as f:
-                f.write("{}")
-            sp.run(["git", "add", "-A"], cwd=w, check=True, capture_output=True)
-            sp.run(["git", "commit", "-m", "setup"], cwd=w, check=True,
-                   capture_output=True)
-            sp.run(["git", "push", "origin", "HEAD"], cwd=w, check=True,
-                   capture_output=True)
-            # bare 无 result.md → 跳过（不建文件）
-            meeting_loop._preserve_result_md(w)
-            saved = os.path.join(tmp, "disc-x-result.md")
-            self.assertFalse(os.path.exists(saved))
-            # 提交 result.md 后 → 保存到父级
-            with open(os.path.join(w, "result.md"), "w") as f:
-                f.write("# 结论\n\n内容" * 20)
-            sp.run(["git", "add", "-A"], cwd=w, check=True, capture_output=True)
-            sp.run(["git", "commit", "-m", "r"], cwd=w, check=True,
-                   capture_output=True)
-            sp.run(["git", "push", "origin", "HEAD"], cwd=w, check=True,
-                   capture_output=True)
-            meeting_loop._preserve_result_md(w)
-            self.assertTrue(os.path.exists(saved))
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-
-
 
 class TestSpawnEnv(unittest.TestCase):
     """`_spawn_env`：agent 进程环境的唯一构造点。

@@ -24,41 +24,37 @@ class Args:
 
 
 class TestGenProtocol(unittest.TestCase):
-    def test_result_writer_default(self):
-        # 默认 resultWriter = 最后一位参与者
-        p = gen_protocol("t", ["a", "b", "c"], 5, 5)
-        self.assertEqual(p["resultWriter"], "c")
+    def test_protocol_fields(self):
+        """决策 25：无 resultWriter / maxRRRounds；只剩配额与扩展策略。"""
+        p = gen_protocol("t", ["a", "b", "c"], 5)
         self.assertEqual(p["participants"], ["a", "b", "c"])
         self.assertEqual(p["maxMeetingRounds"], 5)
-        self.assertEqual(p["maxRRRounds"], 5)
         self.assertEqual(p["stallTimeoutSeconds"], 600)
         self.assertEqual(p["commitPolicy"], "one-message-per-commit")
-
-    def test_result_writer_explicit(self):
-        p = gen_protocol("t", ["a", "b", "c"], 5, 5, result_writer="a")
-        self.assertEqual(p["resultWriter"], "a")
+        self.assertNotIn("resultWriter", p)
+        self.assertNotIn("maxRRRounds", p)
 
     def test_extension_policy_field(self):
-        """协议**恒**显式写出扩展策略；默认 none。"""
-        p = gen_protocol("t", ["a", "b"], 5, 5, extension_policy="mc-tools")
+        """协议**恒**显式写出扩展策略；默认 mc-tools。"""
+        p = gen_protocol("t", ["a", "b"], 5, extension_policy="mc-tools")
         self.assertEqual(p.get("extensionPolicy"), "mc-tools")
-        p2 = gen_protocol("t", ["a", "b"], 5, 5)
+        p2 = gen_protocol("t", ["a", "b"], 5)
         self.assertEqual(p2.get("extensionPolicy"), "mc-tools")   # 默认档
 
     def test_extension_policy_rejects_unknown(self):
         """非法值就地报错（不落盘半成品）——与 forkMode 同款。"""
         with self.assertRaises(ValueError):
-            gen_protocol("t", ["a", "b"], 5, 5, extension_policy="whatever")
+            gen_protocol("t", ["a", "b"], 5, extension_policy="whatever")
 
     def test_fork_fields(self):
         """fork 模式（多视角）：--fork-source → protocol.json 写入
         forkSource/forkCwd；不传则两字段不出现（legacy 兼容）。"""
-        p = gen_protocol("t", ["a", "b"], 5, 5,
+        p = gen_protocol("t", ["a", "b"], 5,
                          fork_source="/x/sessions/main.jsonl",
                          fork_cwd="/proj")
         self.assertEqual(p["forkSource"], "/x/sessions/main.jsonl")
         self.assertEqual(p["forkCwd"], "/proj")
-        p2 = gen_protocol("t", ["a", "b"], 5, 5)
+        p2 = gen_protocol("t", ["a", "b"], 5)
         self.assertNotIn("forkSource", p2)
         self.assertNotIn("forkCwd", p2)
 
@@ -235,7 +231,7 @@ class TestCheckStatusConcluded(unittest.TestCase):
         import start_discussion as sd
         with tempfile.TemporaryDirectory() as tmp:
             base = self._env(tmp, with_result_md=True, msg_type="message")
-            self.assertEqual(sd.check_status(base), "stalled")   # 无 loop
+            self.assertEqual(sd.check_status(base), "stopped")   # 无 loop
 
     def test_message_concluded_gives_done(self):
         """消息 type=concluded（协议信号）→ done。"""
@@ -245,11 +241,11 @@ class TestCheckStatusConcluded(unittest.TestCase):
             self.assertEqual(sd.check_status(base), "done")
 
     def test_no_result_md_not_done(self):
-        """无 result.md → 非 done（stopped/stalled 分支）。"""
+        """无 result.md、消息未 concluded → stopped（无 loop 存活）。"""
         import start_discussion as sd
         with tempfile.TemporaryDirectory() as tmp:
             base = self._env(tmp, with_result_md=False, msg_type="message")
-            self.assertIn(sd.check_status(base), ("stopped", "stalled"))
+            self.assertEqual(sd.check_status(base), "stopped")
 
 
 class TestLoopPids(unittest.TestCase):

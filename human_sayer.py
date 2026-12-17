@@ -27,7 +27,8 @@ import sys
 from meeting_fs import (
     bare_of_base, bare_of_workdir, git_head, git_pull, git_commit, git_push,
                         next_msg_id, write_message, commit_message)
-from meeting_engine import aggregate_mode, participants
+from meeting_engine import each_agent_last, participants
+from meeting_core import aggregate_mode as _core_aggregate_mode
 
 SUMMARY_MAX = 60          # summary 截取长度（frontmatter 值单行化后展示用）
 HUMAN = "human"           # 固定名（保留字，start_discussion 校验）
@@ -54,7 +55,8 @@ def say(workdir, body):
         git_pull(workdir)
         head = git_head(bare)
         agents = participants(bare)
-        mode = aggregate_mode(bare, agents) if agents else "meeting"
+        mode = (_core_aggregate_mode(each_agent_last(bare, agents))
+                if agents else "meeting")
         mid = next_msg_id(workdir, HUMAN)
         path = f"{HUMAN}/{mid}.md"
         fm = {

@@ -25,8 +25,13 @@ import time
 
 from meeting_fs import (run_git, write_message, list_my_messages,
                         next_msg_id)
-from meeting_engine import (rr_next_speaker, human_msg_count, aggregate_mode,
-                            agent_loop)
+from meeting_engine import (human_msg_count, each_agent_last, agent_loop)
+from meeting_core import aggregate_mode as _core_agg
+
+
+def aggregate_mode(bare, agents):
+    """测试助手：聚合 mode（决策 25：两层，concluded/meeting）。"""
+    return _core_agg(each_agent_last(bare, agents))
 from tests.test_meeting_concurrency import setup_env, write_msg, types_at_head
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -70,86 +75,6 @@ class TestHumanMsgCount(unittest.TestCase):
                   {"from": "human", "type": "message"}, "说明文件")
         write_msg(wd["human"], *human_msg(1, "真插话"))
         self.assertEqual(human_msg_count(bare), 1)
-
-
-class TestRRNextSpeakerSkipHuman(unittest.TestCase):
-    def _rr_setup(self, name):
-        """RR 场景：a 写 pass（next=b）后可选写 human 消息。"""
-        base, bare, wd = setup_env(name, ["a", "b"])
-        self.addCleanup(shutil.rmtree, base)
-        write_msg(wd["a"], "a/0001.md",
-                   {"from": "a", "type": "pass", "mode": "round-robin",
-                    "next": "b", "seen_at": "", "to": "all"}, "a pass")
-        return base, bare, wd
-
-    def test_normal_no_human(self):
-        """回归：HEAD 是参与者消息 → 直接读其 next。"""
-        _, bare, _ = self._rr_setup("rr-normal")
-        self.assertEqual(rr_next_speaker(bare, ["a", "b"]), "b")
-
-    def test_human_on_head(self):
-        """human 插话在 HEAD → 跳过，找 a 的 pass 的 next。"""
-        _, bare, wd = self._rr_setup("rr-human-head")
-        write_msg(wd["human"], *human_msg(1, "人插话"))
-        self.assertEqual(rr_next_speaker(bare, ["a", "b"]), "b")
-
-    def test_multiple_human(self):
-        """连续 2 条 human 插话 → 逐 commit 跳过。"""
-        _, bare, wd = self._rr_setup("rr-human-multi")
-        write_msg(wd["human"], *human_msg(1, "插话一"))
-        write_msg(wd["human"], *human_msg(2, "插话二"))
-        self.assertEqual(rr_next_speaker(bare, ["a", "b"]), "b")
-
-    def test_human_between_rounds(self):
-        """轮次之间插话：a pass → human → b pass(next=a) → 找 b 的 next。"""
-        _, bare, wd = self._rr_setup("rr-human-between")
-        write_msg(wd["human"], *human_msg(1, "插话"))
-        write_msg(wd["b"], "b/0001.md",
-                   {"from": "b", "type": "pass", "mode": "round-robin",
-                    "next": "a", "seen_at": "", "to": "all"}, "b pass")
-        self.assertEqual(rr_next_speaker(bare, ["a", "b"]), "a")
-
-    def test_human_mode_not_affect_aggregate(self):
-        """human 消息不进入聚合判定（mode 仍由参与者决定）。"""
-        _, bare, wd = self._rr_setup("rr-human-agg")
-        write_msg(wd["human"], *human_msg(1, "插话"))
-        # 参与者最后一条仍是 a 的 pass（round-robin）→ 聚合仍 round-robin
-        self.assertEqual(aggregate_mode(bare, ["a", "b"]), "round-robin")
-
-    def test_multi_msg_file_same_commit_takes_last(self):
-        """原语义回归（用户 2026-08-30 严格核对）：同 commit 多消息文件
-        取最后一个（msg_files[-1]）——我的首版实现取第一个，不等价。"""
-        base, bare, wd = setup_env("rr-multi-file", ["a", "b"])
-        self.addCleanup(shutil.rmtree, base)
-        # 一个 commit 写两个消息文件（a/0001 next=b、a/0002 next=a）
-        write_message(wd["a"], "a/0001.md",
-                      {"from": "a", "type": "pass", "mode": "round-robin",
-                       "next": "b", "seen_at": "", "to": "all"}, "一")
-        write_message(wd["a"], "a/0002.md",
-                      {"from": "a", "type": "pass", "mode": "round-robin",
-                       "next": "a", "seen_at": "", "to": "all"}, "二")
-        run_git(wd["a"], "add", "--", "a/0001.md", "a/0002.md")
-        run_git(wd["a"], "commit", "-m", "discuss: a/0002")
-        run_git(wd["a"], "push")
-        # 原语义：取最后一个消息文件（a/0002）的 next = a
-        self.assertEqual(rr_next_speaker(bare, ["a", "b"]), "a")
-
-    def test_human_after_multi_msg_commit(self):
-        """human 在 HEAD 时回退路径同样取该 commit 最后一个消息文件。"""
-        base, bare, wd = setup_env("rr-multi-human", ["a", "b"])
-        self.addCleanup(shutil.rmtree, base)
-        write_message(wd["a"], "a/0001.md",
-                      {"from": "a", "type": "pass", "mode": "round-robin",
-                       "next": "b", "seen_at": "", "to": "all"}, "一")
-        write_message(wd["a"], "a/0002.md",
-                      {"from": "a", "type": "pass", "mode": "round-robin",
-                       "next": "a", "seen_at": "", "to": "all"}, "二")
-        run_git(wd["a"], "add", "--", "a/0001.md", "a/0002.md")
-        run_git(wd["a"], "commit", "-m", "discuss: a/0002")
-        run_git(wd["a"], "push")
-        write_msg(wd["human"], *human_msg(1, "插话"))
-        # 回退路径：a 的 commit 取最后一个（a/0002）的 next = a
-        self.assertEqual(rr_next_speaker(bare, ["a", "b"]), "a")
 
 
 class TestReservedName(unittest.TestCase):
@@ -245,34 +170,22 @@ class TestViewer(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("[human/0001.md]", lines[0])
 
-    def _write_result(self, workdir, text=None):
-        """写 result.md（有效性阈值 >50 字节）+ 提交推送——与生产
-        resultWriter 的产物落点同构。"""
-        text = text or ("# 结论\n\n" + "实质内容。" * 12)
-        with open(os.path.join(workdir, "result.md"), "w") as f:
-            f.write(text)
-        run_git(workdir, "add", "result.md")
-        run_git(workdir, "commit", "-m", "discuss: result.md")
-        run_git(workdir, "push", "origin", "HEAD")
-
     def test_done_detection(self):
-        """done 判据 = concluded **且** result.md 有效（§3.5-P5 单源）。
-
-        只认 concluded 会在产物落盘前先报"已结束"并打印尚不存在的路径；
-        因此 concluded 但无 result.md → 仍不算完成。
-        """
+        """done 判据（决策 25）= 有终局标记 concluded（不再看 result.md）。"""
         from human_viewer import incremental
         base, bare, wd = self._env("viewer-done")
         write_msg(wd["a"], "a/0001.md",
-                   {"from": "a", "type": "concluded", "mode": "concluded",
-                    "seen_at": "", "to": "all"}, "收尾")
+                   {"from": "a", "type": "message", "mode": "meeting",
+                    "seen_at": "", "to": "all"}, "发言")
         mode, _, _, done, _p = incremental(bare, ["a", "b"], None)
-        self.assertEqual(mode, "concluded")
-        self.assertFalse(done)          # 产物未落盘 → 未完成
-        self._write_result(wd["a"])     # resultWriter 写产物（+commit/push）
+        self.assertEqual(mode, "meeting")
+        self.assertFalse(done)
+        write_msg(wd["a"], "a/0002.md",
+                   {"from": "a", "type": "concluded", "mode": "concluded",
+                    "seen_at": "", "to": "all"}, "终局")
         mode2, _, _, done2, _p = incremental(bare, ["a", "b"], None)
         self.assertEqual(mode2, "concluded")
-        self.assertTrue(done2)          # 两条件齐 → 完成
+        self.assertTrue(done2)
 
     def test_follow_resyncs_cursor_at_exit(self):
         """退出时游标 = **退出那一刻**的 HEAD（即便最后一次读取看到的是旧 HEAD）。
@@ -288,7 +201,9 @@ class TestViewer(unittest.TestCase):
                    "seen_at": "", "to": "all"}, "旧提交")
         old_head = run_git(bare, "rev-parse", "HEAD").stdout.strip()
         # 之后又落一条（模拟"读完 HEAD 之后才提交"的窗口）
-        self._write_result(wd["a"])
+        write_msg(wd["b"], "b/0001.md",
+                  {"from": "b", "type": "message", "mode": "meeting",
+                   "seen_at": "", "to": "all"}, "新提交")
         new_head = run_git(bare, "rev-parse", "HEAD").stdout.strip()
         self.assertNotEqual(old_head, new_head)
 
@@ -329,8 +244,6 @@ class TestViewer(unittest.TestCase):
         write_msg(wd["a"], "a/0002.md",
                    {"from": "a", "type": "concluded", "mode": "concluded",
                     "seen_at": "", "to": "all"}, "收尾")
-        # done 判据 = concluded 且 result.md 有效（§3.5-P5）——产物也必须落盘
-        self._write_result(wd["a"])
         t.join(timeout=10)
         self.assertFalse(t.is_alive(), "follow 未在 concluded 后退出")
         # 游标已持久化且为最终 HEAD
@@ -349,8 +262,7 @@ class TestFakeAgentWithHuman(unittest.TestCase):
         from tests.test_meeting_concurrency import spawn_agents, wait_all
         base, bare, wd = setup_env("human-e2e", ["a", "b"])
         self.addCleanup(shutil.rmtree, base)
-        procs, _ = spawn_agents(wd, ["a", "b"], {}, {},
-                                max_meeting=4, max_rr=5)
+        procs, _ = spawn_agents(wd, ["a", "b"], {}, {})
         try:
             # meeting 阶段注入（真实 sayer 写路径，等首启发言落 bare）
             time.sleep(5)
@@ -373,77 +285,45 @@ class TestFakeAgentWithHuman(unittest.TestCase):
 
 
 class TestQuotaIncrement(unittest.TestCase):
-    """配额增量公式的行为验证（helper 设计 §4.1）。
+    """决策 25：human 插话**不参与判定与配额**（配额上限 = max_meeting）。
 
-    max_meeting=1 + human 插话（h_count=1）→ 配额上限 1+1=2：
-    agent 首启 1 条 message 后不被冻结，能响应 human 写第 2 条。
-    若公式未生效（quota=1）→ 首启后 ⑤.2 即冻结 → 无法响应 → 超时失败。
+    max_meeting=1 + 一条 human 消息：各 agent 只能写 1 条 message（首启），
+    之后配额尽 → 确定性 freezing → 终局 concluded ✓
+    （若 human 仍按旧公式 +1 ⇒ 配额上限 2 ⇒ 会多写一条）。
     """
 
-    def test_quota_increment_lets_agent_respond(self):
-        """配额增量公式的行为验证（helper 设计 §4.1）。
-
-        真实讨论形态：2 个 LLM agents（a/b）+ human 通道，全部确定性。
-        max_meeting=1 + human/0001 先注入（h_count=1 → 配额上限 2）：
-        - 增量生效：各 agent 首启 1 条后不冻结（1 < 2）→ 响应对方/互触发
-          各写第 2 条 → 配额尽 → 冻结 → af → RR → 完整收敛
-        - 增量失效：各 agent 首启 1 条后 ⑤.2 立即冻结（1 >= 1）→
-          双方冻结 → 无人互响应 → message 数 = 1 → 断言失败
-        完全确定无竞态（⑤.2 在触发判断之前；human 先注入使首启即含增量）。
-        """
+    def test_human_not_in_quota(self):
         base, bare, wd = setup_env("quota-inc", ["a", "b"])
         self.addCleanup(shutil.rmtree, base)
 
-        def responder(workdir, agent, head, meta, is_first, rr_turn, retry,
-                      finalizing=False, finalize_reason=None):
+        def responder(workdir, agent, head, meta, is_first, retry):
             mid = next_msg_id(workdir, agent)
-            if rr_turn:
-                write_message(workdir, f"{agent}/{mid}.md",
-                              {"type": "pass", "summary": "pass"},
-                              "无异议")
-            else:
-                write_message(workdir, f"{agent}/{mid}.md",
-                              {"type": "message", "summary": "测试响应"},
-                              "正文")
+            write_message(workdir, f"{agent}/{mid}.md",
+                          {"type": "message", "summary": "测试响应"}, "正文")
             return True
 
-        # human 先注入（h_count=1）——配额增量使各 agent 配额上限 = 2
         write_msg(wd["human"], *human_msg(1, "人插话"))
-
-        # 2 个 LLM agent 的 loop 全部启动（真实形态）
         threads = []
         for ag in ("a", "b"):
             t = threading.Thread(
                 target=agent_loop,
                 args=(wd[ag], ag, responder),
-                kwargs={"max_meeting": 1, "max_rr": 5,
-                        "poll_interval": 0.1},
+                kwargs={"max_meeting": 1, "poll_interval": 0.05},
                 daemon=True)
             t.start()
             threads.append(t)
-        try:
-            # 等完整收敛（concluded）或超时
-            deadline = time.time() + 90
-            from meeting_engine import aggregate_mode
-            while time.time() < deadline:
-                if aggregate_mode(bare, ["a", "b"]) == "concluded":
-                    break
-                time.sleep(0.5)
-            # 断言 1：讨论收敛（完整链路走通）
-            self.assertEqual(
-                aggregate_mode(bare, ["a", "b"]), "concluded",
-                "讨论未收敛（配额增量失效会导致双方提前冻结但无 af 级联?）")
-            # 断言 2：各 agent 的 message 数 = 2（首启 + 互响应）——
-            # 配额增量允许的响应；增量失效则首启后即冻结，message = 1
-            for ag in ("a", "b"):
-                msgs = [fm for fm in list_my_messages(wd[ag], ag)
-                        if fm.get("type") == "message"]
-                self.assertGreaterEqual(
-                    len(msgs), 2,
-                    f"配额增量未生效：{ag} 首启 1 条后即被冻结"
-                    f"（quota 未含 h_count），应能写第 2 条 message")
-        finally:
-            pass  # daemon 线程随测试进程退出
+        deadline = time.time() + 60
+        while time.time() < deadline:
+            if aggregate_mode(bare, ["a", "b"]) == "concluded":
+                break
+            time.sleep(0.1)
+        self.assertEqual(aggregate_mode(bare, ["a", "b"]), "concluded",
+                         "讨论未收敛")
+        for ag in ("a", "b"):
+            msgs = [fm for fm in list_my_messages(wd[ag], ag)
+                    if fm.get("type") == "message"]
+            self.assertEqual(len(msgs), 1,
+                             f"{ag} message 应为配额 1（human 不参与增量）: {len(msgs)}")
 
 
 class TestSayer(unittest.TestCase):
