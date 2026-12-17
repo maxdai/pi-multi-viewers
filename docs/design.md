@@ -321,7 +321,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
     概率，**不构成互斥保证**（注释勿写"天然唯一"）。实测（2026-09-11，
     381 测试中的 `TestStallTakeover`）：a 进入接管 0.11s 内完成声明→收尾→
     concluded，b 晚 1.4s 只见 concluded 即退出——正常时序下软仲裁生效。
-12. **`result.md` 的文件名与有效性阈值 = `meeting_fs.RESULT_MD` /
+12. **[已被决策 25 取代：result.md 取消]** **`result.md` 的文件名与有效性阈值 = `meeting_fs.RESULT_MD` /
     `RESULT_MD_MIN_BYTES`**：产品级核心产物，此前 8 处字面量分散在
     engine/loop/viewer/start_discussion/fake_agent（`repo.git` 早已收归
     fs 层，产物名却没有家）。文件叫什么、多大算有效——同一概念的两个
@@ -709,7 +709,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
    约束归指令层 + 主项目 `.gitignore`）。要拦主仓库需换机制类（沙箱/钩子），
    经评估收益不支撑扩面。
 
-22. **分析流程 = extension（零 LLM 骨架）**（2026-09-24 定）：`/multi-viewers` 与
+22. **分析流程 = extension（零 LLM 骨架）**（2026-09-24 定；**状态判据部分已被决策 25 取代**）：`/multi-viewers` 与
     `/multi-viewers-finish` 由 prompt 改为 extension 命令——prepare → **门禁 = 暂停点**
     （`ui.confirm`：标题点明「暂停中，可在其它窗口修改 spec」，正文带 spec 路径 +
     文件清单；用户在**其它窗口**编辑该目录，改完点「确认」继续，取消则保留 spec）
@@ -790,6 +790,47 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
 - 代价：消息可能略长（一句定义）。这是有意换取"可核对"——与「聚焦分歧/不重复」不冲突：
   那两条约束的是"说多少"，这条约束的是"说清楚"。
 
+25. **产品重定位：过程 > result —— 只留 meeting 阶段 · 不做强制收敛 · transcript 为一等产物**
+    （2026-11 用户定）
+
+    **动因（用户）**：`result.md` 是 resultWriter（参与者末位）在收尾时写的一次有损压缩——
+    单作者、带该视角的框架偏差；讨论过程本身才是价值所在（各视角互相审阅过的意见），
+    主 pi 一次读回即可自行判断/总结（甚至不必总结）；讨论即使没完成，过程同样有用。
+    本项目缩写：**pmv**。
+
+    **① 产物**：取消 `result.md` 与 resultWriter 收尾唤醒；"result" 即**讨论过程**
+    （bare 里的消息文件 `work-<视角>/NNNN.md`）；**运行状态另存**（`-report.txt`）。
+    内容与状态分开 —— 各自单一事实源（消息文件是事实源；report 是派生视图）。
+
+    **② 流程 = 只留 meeting 阶段**：删 `round-robin` 轮转 / `pass` / `max-rr` /
+    `all-freezing` 相位 / `concluded`（原义=收尾完成）/ resultWriter。
+    `freezing` 保留，语义改成 **"我此刻无话"、可恢复**（删掉"冻结后本阶段不能发言"的锁）：
+      · 触发 = 有别人的新 `message`（**`freezing` 不触发**）；每轮二选一 `message` / `freezing`；
+      · 配额只数 `message`（freezing 不计）；配额尽 ⇒ 确定性写一条 freezing；
+      · **终局**（无强制共识）：① 全员最后一条 = freezing **且都读到最新**
+        （每人 last 的 `seen_at` 之后没有别人的新 message —— 复用 `stale` 判据）；
+        ② 全员配额尽（= ① 的副产品）；③ stall 接管；
+      · "细小意见不值得吵醒别人" ⇒ 由**提示词门槛**（什么值得写成 `message`）控制，非机制；
+      · human 插话**暂不参与**（新状态机不为它设分支；`--say`/human_sayer 代码先留着不动）。
+
+    **③ 状态判据（4 态）**：`not-exists` / `running` / `done`（= **有终局标记**，loop 写，
+    沿用 `concluded` 词）/ `stopped`（无标记且 loop 全死；**`stalled` 合并进来**）。
+    终止原因 3 类：全员退场 / 配额耗尽 / stall 接管。
+
+    **④ transcript 一等产物**：`--cleanup` 时**脚本**从 bare 导出
+    `<分析目录>-transcript.md`（**零 LLM**）：头部 = 主题 + 参与人；顶部索引（一行一条
+    `[作者/序号] 类型 · summary`）；逐条消息（与 human_viewer 同格式，不含 `【状态】` 行）。
+    **导出失败 ⇒ 不删目录**（响亮报错 —— 同旧 `_preserve_result_md` 纪律；report 仍 fail-open）。
+    `stopped` 一样导出；**不含** `pi-sessions/*.jsonl`、不含 spec 正文。
+
+    **⑤ 读回**：live 用 `--view`（现有）；cleanup 后直接 read `<base>-transcript.md`；
+    状态看 `-report.txt`；**不自动推送**（主 pi 自决何时读）；**不加新命令**。
+
+    **取代**：决策 12（`result.md` 命名/阈值 —— 随 result 取消）、决策 22 里 `done`/`stalled`
+    判据与 finish 的 `stopped` 分支文案、决策 23 的 `max-rr` 键。
+    **重估触发**：若主 pi 读回 transcript 的代价过高（如单场 > 50k tokens）⇒ 再考虑"可选摘要"
+    （但不恢复 resultWriter 的默认角色）。
+
 ### 被否决方案（含重估触发条件）
 | **围绕 pi 的 durable subagent 重构**（整项目换运行时） | 见提要：代价 = 判定纯净性的守护从**进程边界**退为**代码纪律** + 自组装面归我们（MCP 最实）+ 三个上游包（durable 实验性）；收益 = 进程与格式手术消失（轻量）。**现在不做**（上游 API 自述会变） | ① durable 接口相对固定；② 上游 CLI 把主路径切到它（见 §六 三条）；③ 多进程形态出现真正吃痛的点 | `docs/durable-subagent-rebuild.md`（可行性提要：映射表 / 损失口径 / 困难点 / 待核清单 / 阶段建议） |
 
@@ -821,7 +862,7 @@ commit 是溯源记录、本节是长期引用点——不并存两份权威值�
 ---
 
 
-23. **启动参数默认值走「配置文件 → spec → protocol.json」**（2026-09-27 用户定）：
+23. **启动参数默认值走「配置文件 → spec → protocol.json」**（2026-09-27 用户定；**`max-rr` 键已随决策 25 移除**）：
     `/multi-viewers-config <键> <值>`（= `mv.sh --set-default`）改的是**默认值**，
     存在 pi agent 目录的 `multi-viewers.json`（用户级；键名与 CLI flag 同名）。
     **取值优先级（唯一实现在 `spec_gen.resolve_startup`）**：
