@@ -23,9 +23,11 @@
 2. **bump 版本号**：改 `package.json` → 单独一个提交（`chore(release): X.Y.Z`）。
 3. **打包验证**：`npm pack --dry-run` 核清单（文件数、体积、该进的都进、不该进的不进）。
 4. **发布**：`npm publish`。
-5. **判据①「被接受」**（权威）：本地发布日志
-   `~/.npm/_logs/<最新>-debug-0.log` 里应有
+5. **判据①「被接受」**（权威）：本地发布日志里应有
    `PUT https://registry.npmjs.org/<pkg> 202` + `exit 0` + `info ok`。
+   定位：`grep -l "verbose title npm publish" ~/.npm/_logs/*-debug-0.log | tail -1`
+   ——**不要取最新文件**：npm `logs-max=10`，其它 npm 调用（如 `npm root --global`）
+   会把 publish 日志挤掉（0.11.2 实测踩过：最新那份是 `npm root`）。
 6. **判据②「已上架可读」**：版本专属端点
    `curl -s -o /dev/null -w '%{http_code}\n' https://registry.npmjs.org/<pkg>/<version>`
    ⇒ `200`。
