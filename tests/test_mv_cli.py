@@ -559,6 +559,9 @@ class TestSetDefault(unittest.TestCase):
         self.assertIn("内置默认", out)
         self.assertIn("max-meeting = 15", out)
         self.assertIn("尚未创建", out)
+        # 改法提示要按入口写清：pi 命令不带 --set-default 前缀（用户反馈）
+        self.assertIn("/multi-viewers-config <键> <值>", out)
+        self.assertIn("mv.sh --set-default <键> <值>", out)
 
     def test_set_then_view(self):
         buf = io.StringIO()

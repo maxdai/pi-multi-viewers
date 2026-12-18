@@ -217,10 +217,12 @@ def cmd_set_default(args):
                 print(f"  {k} = {builtin}（内置默认）")
         if warn:
             print(f"  ⚠ {warn}", file=sys.stderr)
-        print("改法: --set-default <键> <值>   ｜  本轮单独指定: 改 spec/startup.md")
+        print("改法: pi 内 /multi-viewers-config <键> <值>；终端 mv.sh --set-default <键> <值>"
+              "   ｜  本轮单独指定: 改 spec/startup.md")
         return 0
     if len(args) != 2:
-        fail(f"用法: --set-default <键> <值>（无参数 = 查看当前默认值）；"
+        fail(f"用法: <键> <值>（pi 内 /multi-viewers-config <键> <值>；"
+             f"终端 mv.sh --set-default <键> <值>；无参数 = 查看当前默认值）；"
              f"合法键: {'、'.join(meeting_fs.STARTUP_DEFAULTS)}")
     key, raw = args
     value, err = meeting_fs.parse_startup_kv(key, raw)
